@@ -16,7 +16,7 @@ export const AgentCursorOverlay: React.FC<{ cursor: CursorState }> = ({ cursor }
       aria-hidden="true"
     >
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-        <path d="M2 2L14 7L8.5 9L6.5 14.5L2 2Z" fill="#34d399" stroke="#0b1410" strokeWidth="1.2" />
+        <path d="M2 2L14 7L8.5 9L6.5 14.5L2 2Z" fill="#D95D39" stroke="#1F1C18" strokeWidth="1.2" />
       </svg>
       <span className="fc-cursor-pill">{cursor.label}</span>
     </div>

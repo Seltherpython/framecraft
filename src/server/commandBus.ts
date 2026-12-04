@@ -73,6 +73,20 @@ export class CommandBus {
     }
   }
 
+  clearAgentSession(agentName?: string): void {
+    if (agentName && this.session.agentName && this.session.agentName !== agentName) {
+      return;
+    }
+    this.session.connected = false;
+    this.session.agentName = undefined;
+    this.session.modelName = undefined;
+    this.emit({
+      actor: 'system',
+      action: 'agent_status',
+      payload: this.getAgentSession()
+    });
+  }
+
   setPaused(paused: boolean, actor: 'agent' | 'user' = 'user'): AgentSessionInfo {
     this.session.paused = paused;
     if (!paused) this.session.takenOverByUser = false;

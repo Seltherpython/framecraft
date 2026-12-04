@@ -21,6 +21,26 @@ export interface StylePreset {
 
 export const STYLE_PRESETS: StylePreset[] = [
   {
+    id: 'warm-porcelain-espresso',
+    name: 'Warm Porcelain & Espresso',
+    tagline: 'Unbleached porcelain canvas, deep espresso ink, dark-roast dock, burnt persimmon accent',
+    palette: {
+      bg: '#FAF7F2',
+      surface: '#F3EFE6',
+      ink: '#1F1C18',
+      muted: '#5F574C',
+      accent: '#D95D39',
+      accentSoft: 'rgba(217, 93, 57, 0.13)'
+    },
+    typography: {
+      display: "'Cabinet Grotesk', 'Inter', system-ui, sans-serif",
+      body: "'Satoshi', 'Inter', system-ui, sans-serif",
+      mono: "'JetBrains Mono', ui-monospace, monospace"
+    },
+    cssVars: `--bg:#FAF7F2;--surface:#F3EFE6;--ink:#1F1C18;--muted:#5F574C;--accent:#D95D39;--accent-soft:rgba(217,93,57,0.13);--font-display:'Cabinet Grotesk','Inter',system-ui,sans-serif;--font-body:'Satoshi','Inter',system-ui,sans-serif;--font-mono:'JetBrains Mono',ui-monospace,monospace;`,
+    motionCss: `@keyframes fc-rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}.fc-rise{animation:fc-rise .6s cubic-bezier(.16,1,.3,1) both}`
+  },
+  {
     id: 'editorial-dark',
     name: 'Editorial Dark',
     tagline: 'Warm charcoal, crisp mint accent, Swiss kinetic typography',

@@ -3,22 +3,31 @@
 import React from 'react';
 import { cn } from '../lib/cn';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'accent' | 'danger';
+export type ButtonVariant =
+  | 'primary'
+  | 'secondary'
+  | 'outline'
+  | 'ghost'
+  | 'accent'
+  | 'danger'
+  | 'nle';
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg';
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-zinc-900 text-[#FAF8F5] border border-zinc-900 hover:bg-zinc-800 shadow-[0_1px_2px_rgba(24,24,27,0.12)]',
+    'bg-[#1F1C18] text-[#FAF7F2] border border-[#1F1C18] hover:bg-[#312C26] shadow-[0_1px_2px_rgba(31,28,24,0.16)]',
   accent:
-    'bg-emerald-600 text-white border border-emerald-700/80 hover:bg-emerald-700 shadow-[0_1px_2px_rgba(5,150,105,0.18)]',
+    'bg-[#D95D39] text-[#FAF7F2] border border-[#C24D2B] hover:bg-[#C24D2B] shadow-[0_1px_2px_rgba(217,93,57,0.28)]',
   secondary:
-    'bg-[#F3F0EA] text-zinc-900 border border-stone-200/90 hover:bg-[#EAE5DC] hover:border-stone-300',
+    'bg-[#EAE3D5] text-[#1F1C18] border border-[#DFD7C7] hover:bg-[#E1D8C7] hover:border-[#CEC3AE]',
   outline:
-    'bg-white text-zinc-800 border border-stone-200/90 hover:bg-[#FAF8F5] hover:border-stone-300 shadow-[0_1px_2px_rgba(24,24,27,0.03)]',
+    'bg-[#FCFBF8] text-[#1F1C18] border border-[#DFD7C7] hover:bg-[#F3EFE6] hover:border-[#CEC3AE] shadow-[0_1px_2px_rgba(31,28,24,0.03)]',
   ghost:
-    'bg-transparent text-stone-600 border border-transparent hover:bg-[#F3F0EA] hover:text-zinc-900',
+    'bg-transparent text-[#5F574C] border border-transparent hover:bg-[#EAE3D5]/70 hover:text-[#1F1C18]',
   danger:
-    'bg-red-50 text-red-700 border border-red-200 hover:bg-red-100'
+    'bg-[#FBEAE5] text-[#A8381B] border border-[#EAC1B4] hover:bg-[#F6D7CD]',
+  nle:
+    'bg-[#2B2621] text-[#F3EFE6] border border-[#3A332C] hover:bg-[#352F29] hover:border-[#4D443B]'
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -56,14 +65,16 @@ export function Badge({
   className
 }: {
   children: React.ReactNode;
-  tone?: 'neutral' | 'emerald' | 'amber' | 'red';
+  tone?: 'neutral' | 'accent' | 'emerald' | 'amber' | 'red' | 'nle';
   className?: string;
 }) {
   const tones = {
-    neutral: 'bg-[#F3F0EA] text-stone-700 border-stone-200',
-    emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    amber: 'bg-amber-50 text-amber-800 border-amber-200',
-    red: 'bg-red-50 text-red-700 border-red-200'
+    neutral: 'bg-[#EAE3D5] text-[#5F574C] border-[#DFD7C7]',
+    accent: 'bg-[#D95D39]/12 text-[#B84523] border-[#D95D39]/30',
+    emerald: 'bg-[#3D7A6E]/12 text-[#2B5D53] border-[#3D7A6E]/30',
+    amber: 'bg-[#D9822B]/14 text-[#8C4E12] border-[#D9822B]/30',
+    red: 'bg-[#FBEAE5] text-[#A8381B] border-[#EAC1B4]',
+    nle: 'bg-[#2B2621] text-[#D8CEC0] border-[#3A332C]'
   };
   return (
     <span

@@ -18,7 +18,7 @@ export const QUINTIC_REVEAL = {
 export function MicroNoiseOverlay() {
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-50 opacity-[0.02] mix-blend-multiply"
+      className="pointer-events-none fixed inset-0 z-50 opacity-[0.025] mix-blend-multiply"
       aria-hidden="true"
       style={{
         backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E")`
@@ -30,7 +30,7 @@ export function MicroNoiseOverlay() {
 export function TopEdgeHighlight() {
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+      className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#FAF7F2] to-transparent"
       aria-hidden="true"
     />
   );
@@ -51,7 +51,7 @@ export function SurfaceCard({
       transition={SPRING_TRANSITION}
       onClick={onClick}
       className={cn(
-        'relative overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-[0_1px_3px_rgba(24,24,27,0.04)] transition-colors hover:border-stone-300',
+        'relative overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] shadow-[0_1px_3px_rgba(31,28,24,0.05)] transition-colors hover:border-[#CEC3AE]',
         onClick && 'cursor-pointer',
         className
       )}
@@ -83,13 +83,13 @@ export function SpotlightSurface({
       ref={ref}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => setPos({ x: -999, y: -999 })}
-      className={cn('relative overflow-hidden bg-[#FAF8F5]', className)}
+      className={cn('relative overflow-hidden bg-[#FAF7F2]', className)}
     >
       <div
         className="pointer-events-none absolute inset-0"
         aria-hidden="true"
         style={{
-          backgroundImage: 'radial-gradient(rgba(24, 24, 27, 0.1) 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(rgba(31, 28, 24, 0.11) 1px, transparent 1px)',
           backgroundSize: '24px 24px'
         }}
       />
@@ -97,7 +97,7 @@ export function SpotlightSurface({
         className="pointer-events-none absolute inset-0"
         aria-hidden="true"
         style={{
-          background: `radial-gradient(600px circle at ${pos.x}px ${pos.y}px, rgba(5,150,105,0.06), transparent 45%)`
+          background: `radial-gradient(620px circle at ${pos.x}px ${pos.y}px, rgba(217,93,57,0.08), transparent 48%)`
         }}
       />
       <div className="relative z-10">{children}</div>
@@ -107,7 +107,7 @@ export function SpotlightSurface({
 
 export function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="inline-flex items-center rounded-md border border-stone-300 bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-zinc-700 shadow-[0_1px_0_rgba(24,24,27,0.08)]">
+    <kbd className="inline-flex items-center rounded-md border border-[#CEC3AE] bg-[#FCFBF8] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#1F1C18] shadow-[0_1px_0_rgba(31,28,24,0.09)]">
       {children}
     </kbd>
   );
@@ -125,7 +125,7 @@ export function BlurIn({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={QUINTIC_REVEAL}
-      className={cn('font-display font-bold tracking-[-0.035em] leading-[1.08]', className)}
+      className={cn('font-display font-bold tracking-[-0.035em] leading-[1.06]', className)}
     >
       {word}
     </motion.h1>

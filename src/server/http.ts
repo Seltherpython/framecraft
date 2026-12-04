@@ -14,6 +14,7 @@ import { generateSkillMarkdown, McpHandler } from './mcp.js';
 import { detectLocalProviders } from './providers.js';
 import { HeadlessAgentRuntime } from './agentRuntime.js';
 import { AgentInstallerService } from './agentInstaller.js';
+import type { AgentProviderId, ProviderAuthResponse } from './t3AgentConnect/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST_DIR = path.resolve(__dirname, '..', 'web');
@@ -56,8 +57,16 @@ export function createFramecraftServer(opts: {
   const { config, db, bus } = opts;
   const mcp = new McpHandler(db, bus, config.port, config.host);
   const runtime = new HeadlessAgentRuntime(db, bus, config.port);
-  const installer = new AgentInstallerService(bus, (agentId) => {
-    runtime.installSkill(agentId);
+  const installer = new AgentInstallerService(
+    bus,
+    (agentId) => {
+      runtime.installSkill(agentId);
+    },
+    config.port
+  );
+  runtime.setCredentialStore(installer.authService.getCredentialStore());
+  void installer.probeAll().catch(() => {
+    // Non-blocking startup probe
   });
 
   return http.createServer(async (req, res) => {
@@ -136,15 +145,94 @@ export function createFramecraftServer(opts: {
         }
 
         if (method === 'GET' && pathname === '/api/agents') {
+          if (url.searchParams.get('refresh') === '1') {
+            const cards = await installer.probeAll();
+            sendJson(res, 200, { cards });
+            return;
+          }
           sendJson(res, 200, { cards: installer.listAgentCards() });
           return;
         }
 
-        if (method === 'POST' && pathname === '/api/agents/connect') {
-          const body = JSON.parse((await readBody(req)).toString('utf8')) as { agentId?: string };
+        if (method === 'POST' && pathname === '/api/agents/probe') {
+          const raw = (await readBody(req)).toString('utf8').trim();
+          const body = raw ? (JSON.parse(raw) as { agentId?: AgentProviderId }) : {};
+          if (body.agentId) {
+            const probe = await installer.probeOne(body.agentId);
+            sendJson(res, 200, { probe, cards: installer.listAgentCards() });
+          } else {
+            const cards = await installer.probeAll();
+            sendJson(res, 200, { cards });
+          }
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/agents/test') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { agentId?: AgentProviderId };
           if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
-          const cards = await installer.connectAgent(body.agentId);
+          const result = await installer.testConnection(body.agentId);
+          sendJson(res, 200, { ...result, cards: installer.listAgentCards() });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/agents/connect') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            agentId?: string;
+            methodId?: string;
+            returnUrl?: string;
+          };
+          if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
+          const cards = await installer.connectAgent(body.agentId, {
+            methodId: body.methodId,
+            returnUrl: body.returnUrl
+          });
           sendJson(res, 200, { cards });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/agents/respond') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            agentId?: AgentProviderId;
+            flowId?: string;
+            response?: ProviderAuthResponse;
+          };
+          if (!body.agentId || !body.response) {
+            return sendJson(res, 400, { error: 'agentId and response are required' });
+          }
+          const result = await installer.respondAuth({
+            agentId: body.agentId,
+            flowId: body.flowId,
+            response: body.response
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/agents/complete') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            agentId?: AgentProviderId;
+            flowId?: string;
+            callbackUrl?: string;
+          };
+          if (!body.agentId || !body.callbackUrl) {
+            return sendJson(res, 400, { error: 'agentId and callbackUrl are required' });
+          }
+          const result = await installer.completeAuth({
+            agentId: body.agentId,
+            flowId: body.flowId,
+            callbackUrl: body.callbackUrl
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/agents/cancel') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            agentId?: AgentProviderId;
+          };
+          if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
+          const result = await installer.cancelAuth(body.agentId);
+          sendJson(res, 200, result);
           return;
         }
 
@@ -165,9 +253,9 @@ export function createFramecraftServer(opts: {
         }
 
         if (method === 'POST' && pathname === '/api/agents/disconnect') {
-          const body = JSON.parse((await readBody(req)).toString('utf8')) as { agentId?: string };
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { agentId?: AgentProviderId };
           if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
-          const cards = installer.disconnectAgent(body.agentId);
+          const cards = await installer.logoutAgent(body.agentId);
           sendJson(res, 200, { cards });
           return;
         }

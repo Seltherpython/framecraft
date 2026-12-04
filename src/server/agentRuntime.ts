@@ -4,8 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { CommandBus } from './commandBus.js';
+import { getDataDir } from './config.js';
 import type { FramecraftDb } from './db.js';
 import { generateSkillMarkdown } from './mcp.js';
+import {
+  wireAgentMcpConfig,
+  writeRuntimeMcpConfigFile,
+  type AgentProviderId,
+  type ProviderCredentialStore
+} from './t3AgentConnect/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -39,8 +46,13 @@ export class HeadlessAgentRuntime {
   constructor(
     private db: FramecraftDb,
     private bus: CommandBus,
-    private port: number
+    private port: number,
+    private credentialStore?: ProviderCredentialStore
   ) {}
+
+  setCredentialStore(store: ProviderCredentialStore): void {
+    this.credentialStore = store;
+  }
 
   getStatus(): AgentRuntimeStatus {
     return { ...this.status };
@@ -56,7 +68,6 @@ export class HeadlessAgentRuntime {
 
   /**
    * Real local CLI health check: runs `<cli> --version` and measures latency.
-   * Zero fake data; reports exact OS result.
    */
   async testProvider(cliCommand: string): Promise<{
     ok: boolean;
@@ -82,7 +93,7 @@ export class HeadlessAgentRuntime {
   }
 
   /**
-   * One-click server-side skill installation for local coding agents.
+   * One-click server-side skill & MCP installation for local coding agents.
    */
   installSkill(agentId: string): { ok: boolean; path?: string; message: string } {
     const md = generateSkillMarkdown(this.port);
@@ -105,12 +116,14 @@ export class HeadlessAgentRuntime {
     const dest = targets[agentId] ?? targets.claude;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, md, 'utf8');
-    return { ok: true, path: dest, message: `Installed framecraft SKILL.md at ${dest}` };
+    wireAgentMcpConfig(agentId as AgentProviderId, this.port);
+    return { ok: true, path: dest, message: `Installed framecraft SKILL.md & MCP config at ${dest}` };
   }
 
   /**
-   * Spawns the user's selected local coding agent CLI headlessly (T3 Code pattern)
-   * using their existing local CLI login (zero API keys in framecraft).
+   * Spawns the user's selected local coding agent CLI headlessly using T3 Code's
+   * structured streaming flags (`stream-json`, `codex exec --json`, `opencode run --format json`)
+   * with framecraft's local MCP server auto-attached.
    */
   startHeadlessRun(opts: {
     projectId: string;
@@ -145,7 +158,25 @@ export class HeadlessAgentRuntime {
       .filter(Boolean)
       .join('\n');
 
-    const { cmd, args } = this.buildCliArgs(opts.providerId, opts.cliCommand, fullPrompt, opts.modelName);
+    // Ensure MCP config is wired before spawning
+    wireAgentMcpConfig(opts.providerId as AgentProviderId, this.port);
+    const mcpConfigPath = writeRuntimeMcpConfigFile(path.join(getDataDir(), 'runtime'), this.port);
+    const { cmd, args } = this.buildCliArgs(
+      opts.providerId,
+      opts.cliCommand,
+      fullPrompt,
+      opts.modelName,
+      mcpConfigPath
+    );
+
+    const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
+    // Forward Codex PKCE OAuth access token if present and not overridden
+    if (opts.providerId === 'codex' && this.credentialStore) {
+      const creds = this.credentialStore.readCredentials('codex');
+      if (creds?.accessToken && creds.expiresAt > Date.now() && !env.OPENAI_ACCESS_TOKEN) {
+        env.OPENAI_ACCESS_TOKEN = creds.accessToken;
+      }
+    }
 
     const startedAt = Date.now();
     this.status = {
@@ -168,7 +199,8 @@ export class HeadlessAgentRuntime {
 
     const proc = spawn(cmd, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32'
+      shell: process.platform === 'win32',
+      env
     });
     this.activeProc = proc;
     this.status.pid = proc.pid;
@@ -207,7 +239,7 @@ export class HeadlessAgentRuntime {
         actor: 'system',
         kind: 'error',
         title: `Failed to launch ${opts.cliCommand}`,
-        detail: `${err.message}. Ensure "${opts.cliCommand}" is installed and signed in on your machine, or connect via MCP directly.`
+        detail: `${err.message}. Open Connect Agent to install/sign in to ${opts.providerName}, or connect via MCP directly.`
       });
       this.broadcastStatus();
     });
@@ -260,10 +292,75 @@ export class HeadlessAgentRuntime {
   }
 
   private handleStreamLine(projectId: string, providerName: string, line: string): void {
-    // Try NDJSON structured output first (e.g. Claude Code stream-json)
     if (line.startsWith('{') && line.endsWith('}')) {
       try {
         const obj = JSON.parse(line) as Record<string, unknown>;
+
+        // Claude stream-json assistant blocks
+        if (obj.type === 'assistant' && obj.message && typeof obj.message === 'object') {
+          const msg = obj.message as { content?: Array<Record<string, unknown>> };
+          if (Array.isArray(msg.content)) {
+            for (const block of msg.content) {
+              if (block.type === 'tool_use') {
+                this.status.state = 'executing_tool';
+                this.broadcastStatus();
+                this.bus.recordActivity({
+                  projectId,
+                  actor: 'agent',
+                  agentId: providerName,
+                  kind: 'action',
+                  title: `Tool: ${String(block.name ?? 'invocation')}`,
+                  detail: JSON.stringify(block.input ?? {}).slice(0, 600)
+                });
+              } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+                this.bus.recordActivity({
+                  projectId,
+                  actor: 'agent',
+                  agentId: providerName,
+                  kind: 'thought',
+                  title: `${providerName} · Response`,
+                  detail: block.text.slice(0, 1200)
+                });
+              }
+            }
+            return;
+          }
+        }
+
+        // Codex exec --json item events
+        if (
+          (obj.type === 'item.completed' || obj.type === 'item.started') &&
+          obj.item &&
+          typeof obj.item === 'object'
+        ) {
+          const item = obj.item as Record<string, unknown>;
+          if (item.type === 'mcp_tool_call' || item.type === 'command_execution') {
+            this.status.state = 'executing_tool';
+            this.broadcastStatus();
+            this.bus.recordActivity({
+              projectId,
+              actor: 'agent',
+              agentId: providerName,
+              kind: 'action',
+              title: `Tool: ${String(item.tool ?? item.command ?? item.type)}`,
+              detail: JSON.stringify(item.arguments ?? item.output ?? '').slice(0, 600)
+            });
+            return;
+          }
+          if (typeof item.text === 'string' && item.text.trim()) {
+            this.bus.recordActivity({
+              projectId,
+              actor: 'agent',
+              agentId: providerName,
+              kind: 'thought',
+              title: `${providerName} · ${item.type === 'reasoning' ? 'Thinking' : 'Message'}`,
+              detail: item.text.slice(0, 1200)
+            });
+            return;
+          }
+        }
+
+        // Generic tool_use / text JSON events
         if (obj.type === 'tool_use' || obj.tool) {
           this.status.state = 'executing_tool';
           this.broadcastStatus();
@@ -278,6 +375,7 @@ export class HeadlessAgentRuntime {
           return;
         }
         const text =
+          (typeof obj.result === 'string' && obj.result) ||
           (typeof obj.text === 'string' && obj.text) ||
           (typeof obj.content === 'string' && obj.content) ||
           (typeof obj.message === 'string' && obj.message);
@@ -292,6 +390,7 @@ export class HeadlessAgentRuntime {
           });
           return;
         }
+        return;
       } catch {
         // Fall through to plain line
       }
@@ -311,24 +410,32 @@ export class HeadlessAgentRuntime {
     providerId: string,
     cliCommand: string,
     prompt: string,
-    modelName?: string
+    modelName?: string,
+    mcpConfigPath?: string
   ): { cmd: string; args: string[] } {
     if (providerId === 'claude') {
-      const args = ['-p', prompt, '--output-format', 'stream-json'];
+      const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose'];
+      if (mcpConfigPath) {
+        args.push('--mcp-config', mcpConfigPath);
+      }
       if (modelName && !modelName.toLowerCase().includes('any')) {
         args.push('--model', modelName);
       }
       return { cmd: cliCommand, args };
     }
     if (providerId === 'codex') {
-      const args = ['exec', prompt];
+      const args = ['exec', '--json', prompt];
       if (modelName && !modelName.toLowerCase().includes('any')) {
         args.push('-m', modelName);
       }
       return { cmd: cliCommand, args };
     }
     if (providerId === 'opencode') {
-      return { cmd: cliCommand, args: ['run', prompt] };
+      const args = ['run', '--format', 'json', prompt];
+      if (modelName && !modelName.toLowerCase().includes('default')) {
+        args.push('-m', modelName);
+      }
+      return { cmd: cliCommand, args };
     }
     return { cmd: cliCommand, args: [prompt] };
   }

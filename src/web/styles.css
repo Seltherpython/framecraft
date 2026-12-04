@@ -1,17 +1,49 @@
 @import url('https://api.fontshare.com/v2/css?f[]=satoshi@700,500,400&f[]=cabinet-grotesk@800,700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
   --font-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-display: 'Cabinet Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Warm Porcelain & Espresso — Editorial Paper + Dark Roast NLE Dock */
+  --color-canvas: #FAF7F2;
+  --color-surface: #F3EFE6;
+  --color-elevated: #FCFBF8;
+  --color-recessed: #EAE3D5;
+  --color-sandstone: #DFD7C7;
+  --color-sandstone-strong: #CEC3AE;
+  --color-ink: #1F1C18;
+  --color-ink-muted: #5F574C;
+  --color-ink-subtle: #867C6E;
+  --color-nle-dock: #211D19;
+  --color-nle-track: #2B2621;
+  --color-nle-border: #3A332C;
+  --color-nle-ink: #F3EFE6;
+  --color-nle-muted: #A69C8E;
+  --color-accent: #D95D39;
+  --color-accent-hover: #C24D2B;
+  --color-teal-key: #3D7A6E;
 }
 
 @layer base {
+  :root {
+    --fc-canvas: #FAF7F2;
+    --fc-surface: #F3EFE6;
+    --fc-elevated: #FCFBF8;
+    --fc-recessed: #EAE3D5;
+    --fc-border: #DFD7C7;
+    --fc-ink: #1F1C18;
+    --fc-nle-dock: #211D19;
+    --fc-accent: #D95D39;
+    --fc-teal: #3D7A6E;
+  }
+
   html, body, #root {
     min-height: 100%;
-    background-color: #FAF8F5;
-    color: #18181B;
+    background-color: #FAF7F2;
+    color: #1F1C18;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -21,9 +53,81 @@
     letter-spacing: -0.035em;
     line-height: 1.08;
   }
+
+  ::selection {
+    background-color: rgba(217, 93, 57, 0.2);
+    color: #1F1C18;
+  }
 }
 
 .bg-dot-grid {
-  background-image: radial-gradient(rgba(24, 24, 27, 0.1) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(31, 28, 24, 0.11) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+.bg-nle-grid {
+  background-image: linear-gradient(
+    to right,
+    rgba(243, 239, 230, 0.045) 1px,
+    transparent 1px
+  );
+  background-size: 48px 100%;
+}
+
+/* Custom Dark-Roast NLE Range Scrubber */
+input[type="range"].nle-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #3A332C;
+  outline: none;
+}
+
+input[type="range"].nle-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 16px;
+  border-radius: 3px;
+  background: #D95D39;
+  border: 1.5px solid #FAF7F2;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.25);
+}
+
+input[type="range"].nle-scrubber::-moz-range-thumb {
+  width: 12px;
+  height: 16px;
+  border-radius: 3px;
+  background: #D95D39;
+  border: 1.5px solid #FAF7F2;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.25);
+}
+
+/* Live Agent Cursor */
+.fc-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fc-cursor-pill {
+  margin-top: 12px;
+  border-radius: 9999px;
+  border: 1px solid #3A332C;
+  background: #211D19;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #FAF7F2;
+  box-shadow: 0 4px 12px rgba(31, 28, 24, 0.22);
 }
