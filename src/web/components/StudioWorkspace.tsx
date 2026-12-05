@@ -4,8 +4,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   ChevronRight,
+  Code2,
+  Copy,
   Download,
   Film,
   Folder,
@@ -17,6 +20,7 @@ import {
   Pause,
   Play,
   Plug,
+  Plus,
   Redo2,
   RotateCcw,
   Scissors,
@@ -93,12 +97,6 @@ function toProjectFilename(title: string): string {
   return `${slug || 'untitled_cut'}.fcraft`;
 }
 
-const WAVEFORM_BARS = [
-  28, 56, 78, 64, 42, 18, 8, 8, 52, 86, 94, 72, 60, 78, 92, 66, 36, 12,
-  10, 62, 88, 96, 74, 58, 82, 70, 48, 22, 10, 68, 92, 84, 76, 54, 40,
-  62, 74, 44, 34, 68, 82, 56, 38, 50, 64, 48, 72, 60, 42, 32, 54, 46
-];
-
 function DarkResizer({ direction = 'horizontal' }: { direction?: 'horizontal' | 'vertical' }) {
   return (
     <Separator
@@ -170,6 +168,7 @@ export function StudioWorkspace({
   activity,
   createdVideos = [],
   defaultOutputDir = '~/FrameCraft/Videos',
+  mcpUrl = 'http://127.0.0.1:4321/mcp',
   previewKey,
   playheadMs,
   isPlaying,
@@ -192,6 +191,7 @@ export function StudioWorkspace({
   activity: ActivityEntry[];
   createdVideos?: CreatedVideo[];
   defaultOutputDir?: string;
+  mcpUrl?: string;
   previewKey: number;
   playheadMs: number;
   isPlaying: boolean;
@@ -209,14 +209,20 @@ export function StudioWorkspace({
   const [composerMode, setComposerMode] = useState<ComposerMode>('run');
   const [inputText, setInputText] = useState('');
   const [runError, setRunError] = useState<string | null>(null);
+  const [remoteMcpPrompt, setRemoteMcpPrompt] = useState<string | null>(null);
+  const [copiedMcpPrompt, setCopiedMcpPrompt] = useState(false);
   const [showDrawer, setShowDrawer] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [showSceneEditor, setShowSceneEditor] = useState(false);
+  const [sceneTitleDraft, setSceneTitleDraft] = useState('');
+  const [sceneDurDraft, setSceneDurDraft] = useState('4000');
+  const [sceneHtmlDraft, setSceneHtmlDraft] = useState('');
+  const [savingScene, setSavingScene] = useState(false);
   const [briefDraft, setBriefDraft] = useState(project.prompt ?? '');
   const [briefSaved, setBriefSaved] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
-  const [vuLevel, setVuLevel] = useState<[number, number]>([64, 58]);
   const [mobilePane, setMobilePane] = useState<'stage' | 'stream' | 'timeline'>('stage');
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -237,22 +243,6 @@ export function StudioWorkspace({
 
   const totalMs = Math.max(project.targetDurationMs, ...project.scenes.map((s) => s.endMs), 15000);
   const playheadPct = Math.max(0, Math.min(100, (playheadMs / totalMs) * 100));
-
-  // Animate dual-channel VU meter organically during playback
-  useEffect(() => {
-    if (!isPlaying) {
-      setVuLevel([project.scenes.length > 0 ? 52 : 66, project.scenes.length > 0 ? 48 : 60]);
-      return;
-    }
-    const id = setInterval(() => {
-      const base = 46 + Math.sin(Date.now() / 160) * 22;
-      setVuLevel([
-        Math.max(18, Math.min(92, Math.round(base + (Math.random() * 16 - 8)))),
-        Math.max(18, Math.min(92, Math.round(base + (Math.random() * 14 - 7))))
-      ]);
-    }, 110);
-    return () => clearInterval(id);
-  }, [isPlaying, project.scenes.length]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -394,9 +384,93 @@ export function StudioWorkspace({
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed to start HyperFrames agent run' }));
       setRunError(err.error ?? 'Failed to start HyperFrames agent run');
+      if (err.mcpPrompt) {
+        setRemoteMcpPrompt(err.mcpPrompt);
+      }
       return false;
     }
+    setRemoteMcpPrompt(null);
     return true;
+  };
+
+  const buildRemoteMcpPrompt = (instruction?: string) =>
+    [
+      `Use the Frame Craft MCP server (${mcpUrl}) on project "${project.title}" (id: ${project.id}, aspect: ${project.aspectRatio}).`,
+      `Task: ${(instruction ?? project.prompt).trim() || `Build HyperFrames motion graphics for "${project.title}"`}`,
+      (project.connectedFolders?.length ?? 0) > 0
+        ? `Connected local folders: ${project.connectedFolders!.join(', ')} (browse with browse_connected_folder & read_local_file).`
+        : '',
+      `Author scenes using upsert_scenes and render MP4 with export_video when ready.`
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+  const handleCopyMcpPrompt = async (text?: string) => {
+    const prompt = text ?? remoteMcpPrompt ?? buildRemoteMcpPrompt();
+    await navigator.clipboard.writeText(prompt);
+    setCopiedMcpPrompt(true);
+    setTimeout(() => setCopiedMcpPrompt(false), 2000);
+  };
+
+  const handleAddBlankScene = async () => {
+    setSavingScene(true);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/scenes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Scene ${project.scenes.length + 1}`,
+          durationMs: 4000
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.project) {
+        onRefreshProject(data.project);
+      }
+    } finally {
+      setSavingScene(false);
+    }
+  };
+
+  const handleOpenSceneEditor = (scene: Scene) => {
+    setSceneTitleDraft(scene.title);
+    setSceneDurDraft(String(Math.max(500, scene.endMs - scene.startMs)));
+    setSceneHtmlDraft(scene.html);
+    setShowSceneEditor(true);
+  };
+
+  const handleSaveSceneCode = async (sceneId: string) => {
+    setSavingScene(true);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/scenes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: sceneId,
+          title: sceneTitleDraft.trim() || 'Scene',
+          durationMs: Number(sceneDurDraft) || 4000,
+          html: sceneHtmlDraft
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.project) {
+        onRefreshProject(data.project);
+        setShowSceneEditor(false);
+      }
+    } finally {
+      setSavingScene(false);
+    }
+  };
+
+  const handleDeleteScene = async (sceneId: string) => {
+    const res = await fetch(`/api/projects/${project.id}/scenes/${encodeURIComponent(sceneId)}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json();
+    if (res.ok && data.project) {
+      onRefreshProject(data.project);
+      setShowSceneEditor(false);
+    }
   };
 
   const handleGenerateFromBrief = async () => {
@@ -508,10 +582,7 @@ export function StudioWorkspace({
     project.scenes.find((s) => playheadMs >= s.startMs && playheadMs <= s.endMs) ??
     project.scenes[0];
 
-  const keyframePositions =
-    project.scenes.length > 0
-      ? project.scenes.map((s) => Math.max(4, Math.min(96, (s.startMs / totalMs) * 100)))
-      : [18, 42, 62, 84];
+  const isRemoteArenaAgent = connectedCard?.id === 'arena';
 
   const stageElement = (
     <section className="flex h-full flex-col bg-[#171411]">
@@ -519,7 +590,7 @@ export function StudioWorkspace({
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#26211C] px-3.5 font-mono text-[11px] text-[#8E8477] sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="truncate">
-            Comp 01 · {resolutionLabel} · HyperFrames
+            {resolutionLabel} · {project.fps}fps · {project.scenes.length} scene{project.scenes.length === 1 ? '' : 's'}
           </span>
           <div className="hidden items-center rounded-md border border-[#2E2823] bg-[#1F1B17] p-0.5 sm:inline-flex">
             {(['16:9', '9:16', '1:1'] as AspectRatio[]).map((ar) => (
@@ -539,11 +610,23 @@ export function StudioWorkspace({
             ))}
           </div>
         </div>
-        <span className="shrink-0 text-[#8E8477]">{project.fps}.0 fps locked</span>
+        <div className="flex items-center gap-2">
+          {activeScene && (
+            <button
+              type="button"
+              onClick={() => handleOpenSceneEditor(activeScene)}
+              className="inline-flex items-center gap-1 rounded border border-[#342E28] bg-[#221E1A] px-2 py-0.5 text-[10px] text-[#DFD7C7] hover:border-[#D95D39] hover:text-[#FAF7F2] transition-colors cursor-pointer"
+            >
+              <Code2 className="h-3 w-3 text-[#D97757]" />
+              <span>Edit Scene HTML</span>
+            </button>
+          )}
+          <span className="shrink-0 text-[#8E8477]">HyperFrames</span>
+        </div>
       </div>
 
-      {/* Stage Canvas + Dual VU Meter */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center gap-3 p-3 sm:gap-3.5 sm:p-4">
+      {/* Stage Canvas */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center p-3 sm:p-4">
         <div
           className={cn(
             'relative flex items-center justify-center overflow-hidden rounded-xl border border-[#2C2722] bg-[#14110E] shadow-inner',
@@ -558,162 +641,89 @@ export function StudioWorkspace({
                   : '16 / 9'
           }}
         >
-          {/* Subtle Rule-of-Thirds Composition Grid */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3"
-          >
-            {Array.from({ length: 9 }).map((_, idx) => (
-              <div key={idx} className="border border-[#FAF7F2]/[0.025]" />
-            ))}
-          </div>
-
           {project.scenes.length > 0 ? (
             <iframe
               ref={iframeRef}
               key={`${project.id}-${previewKey}`}
               src={`/api/projects/${project.id}/preview`}
-              title="HyperFrames 60fps Live Composition"
+              title="HyperFrames Live Composition"
               className="h-full w-full border-0 bg-[#14110E]"
             />
           ) : (
-            <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 text-center sm:px-6">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    'radial-gradient(ellipse 60% 45% at 50% 50%, rgba(217,93,57,0.08), transparent 72%)'
-                }}
-              />
-
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 600 220"
-                className="pointer-events-none absolute h-[65%] w-[86%] opacity-40"
-                fill="none"
-              >
-                <motion.path
-                  d="M 20 175 C 180 195, 290 25, 570 65"
-                  stroke="#867C6E"
-                  strokeWidth="1.2"
-                  strokeDasharray="4 5"
-                  initial={{ pathLength: 0.15 }}
-                  animate={{ pathLength: 1 }}
-                  transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
-                />
-              </svg>
-
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                className="relative z-20 max-w-full"
-              >
-                <div className="mb-1.5 text-left font-mono text-[10px] text-[#D97757] sm:text-[11px]">
-                  #title_01 · spring(350, 30) · hyperframes
-                </div>
-                <div
-                  className={cn(
-                    'relative max-w-full border border-[#D95D39]/80',
-                    project.aspectRatio === '9:16'
-                      ? 'px-4 py-3 sm:px-6 sm:py-4'
-                      : 'px-6 py-4 sm:px-12 sm:py-6'
-                  )}
-                >
-                  {[
-                    '-top-1 -left-1',
-                    '-top-1 left-1/2 -translate-x-1/2',
-                    '-top-1 -right-1',
-                    'top-1/2 -left-1 -translate-y-1/2',
-                    'top-1/2 -right-1 -translate-y-1/2',
-                    '-bottom-1 -left-1',
-                    '-bottom-1 left-1/2 -translate-x-1/2',
-                    '-bottom-1 -right-1'
-                  ].map((pos) => (
-                    <span
-                      key={pos}
-                      className={`absolute ${pos} h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]`}
-                    />
-                  ))}
-
-                  <div
-                    className={cn(
-                      'break-words font-sans font-bold text-[#FAF7F2]',
-                      project.aspectRatio === '9:16'
-                        ? 'text-lg tracking-[0.14em] sm:text-2xl'
-                        : 'text-xl tracking-[0.2em] sm:text-4xl lg:text-5xl'
-                    )}
-                  >
-                    {project.title.slice(0, 14).toUpperCase()}
-                  </div>
-                </div>
-              </motion.div>
-
-              {project.prompt && (
-                <p className="relative z-20 mt-4 max-w-md line-clamp-2 text-xs leading-relaxed text-[#CFC6B8]">
-                  “{project.prompt}”
+            <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-5 text-center sm:px-8">
+              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#867C6E]">
+                Empty Canvas · {project.aspectRatio} ({resolutionLabel})
+              </div>
+              <h2 className="mt-2 max-w-lg text-lg font-semibold text-[#FAF7F2] sm:text-xl">
+                {project.title}
+              </h2>
+              {project.prompt ? (
+                <p className="mt-2 max-w-md text-xs leading-relaxed text-[#BEB4A6]">
+                  {project.prompt}
+                </p>
+              ) : (
+                <p className="mt-2 max-w-md text-xs leading-relaxed text-[#867C6E]">
+                  No scenes authored yet. Run your connected agent or add a scene to start building.
                 </p>
               )}
 
-              <div className="relative z-20 mt-5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
-                <motion.button
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  disabled={isRunning}
-                  onClick={() => void handleGenerateFromBrief()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#D95D39] px-3.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {isRunning ? 'Agent Generating...' : 'Generate Video with Agent'}
-                </motion.button>
-                <motion.button
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.96 }}
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                {isRemoteArenaAgent ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyMcpPrompt()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#D95D39] px-3.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] transition-colors cursor-pointer"
+                    >
+                      {copiedMcpPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedMcpPrompt ? 'Copied MCP Prompt for Arena' : 'Copy MCP Prompt for Arena'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenConnect}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3.5 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
+                    >
+                      <Plug className="h-3.5 w-3.5 text-[#D95D39]" />
+                      Switch to Local CLI Agent
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => void handleGenerateFromBrief()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#D95D39] px-3.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {isRunning ? 'Agent Running...' : 'Run Agent on Brief'}
+                  </button>
+                )}
+
+                <button
                   type="button"
                   onClick={() => setShowFolderPicker(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3.5 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
                 >
                   <FolderPlus className="h-3.5 w-3.5 text-[#68B8A4]" />
                   <span>
                     {(project.connectedFolders?.length ?? 0) > 0
-                      ? `${project.connectedFolders?.length} Folder${project.connectedFolders?.length === 1 ? '' : 's'} Connected`
-                      : 'Connect Local Folder'}
+                      ? `${project.connectedFolders?.length} Folder${project.connectedFolders?.length === 1 ? '' : 's'}`
+                      : 'Connect Folder'}
                   </span>
-                </motion.button>
-                <motion.button
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.96 }}
+                </button>
+
+                <button
                   type="button"
-                  onClick={onOpenConnect}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3.5 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
+                  disabled={savingScene}
+                  onClick={() => void handleAddBlankScene()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
                 >
-                  <Plug className="h-3.5 w-3.5 text-[#D95D39]" />
-                  {session.connected ? 'Agent Ready' : 'Connect Agent'}
-                </motion.button>
+                  <Plus className="h-3.5 w-3.5 text-[#DFD7C7]" />
+                  Add Blank Scene
+                </button>
               </div>
             </div>
           )}
-        </div>
-
-        {/* Dual-Channel Pine Teal Audio VU Meter */}
-        <div
-          title="Master Audio Level (dBFS)"
-          className="hidden h-full w-3.5 shrink-0 items-end gap-[2px] rounded-sm border border-[#2C2722] bg-[#1F1B17] p-[2px] sm:flex"
-        >
-          <div className="relative flex h-full flex-1 flex-col justify-end overflow-hidden rounded-[1px] bg-[#292420]">
-            <div
-              className="w-full rounded-[1px] bg-[#5DA997] transition-all duration-100"
-              style={{ height: `${vuLevel[0]}%` }}
-            />
-          </div>
-          <div className="relative flex h-full flex-1 flex-col justify-end overflow-hidden rounded-[1px] bg-[#292420]">
-            <div
-              className="w-full rounded-[1px] bg-[#529988] transition-all duration-100"
-              style={{ height: `${vuLevel[1]}%` }}
-            />
-          </div>
         </div>
       </div>
     </section>
@@ -792,43 +802,50 @@ export function StudioWorkspace({
           <div className="space-y-4">
             <div>
               <div className="font-mono text-[10px] uppercase tracking-widest text-[#7E7468]">
-                HYPERFRAMES ENGINE READY
+                {isRemoteArenaAgent ? 'REMOTE MCP BRIDGE' : 'AGENT ACTIVITY'}
               </div>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#E7DFD3]">
-                Instruct your connected coding agent below to author scenes, apply spring curves, sync audio, and export deterministically via HyperFrames.
+              <p className="mt-1.5 text-xs leading-relaxed text-[#CFC6B8]">
+                {isRemoteArenaAgent
+                  ? 'Arena (Cloud Sandbox) connects over MCP rather than spawning locally. Copy the prompt below into your Arena chat, or switch to a local CLI agent (Codex, Claude Code, OpenCode, Cursor) to run directly from here.'
+                  : 'No agent turns yet for this project. Send an instruction below or run your project brief to start authoring real HyperFrames scenes.'}
               </p>
             </div>
 
-            <div className="space-y-2 border-t border-[#28231E] pt-3.5">
-              <div className="flex items-center gap-2 font-mono text-xs text-[#D97757]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D95D39]" />
-                <span>hyperframes.upsert_scenes(kinetic_pop)</span>
+            <div className="rounded-lg border border-[#2C2620] bg-[#211D19] p-3 font-mono text-[11px] text-[#BEB4A6] space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] text-[#867C6E]">
+                <span>PROJECT ID</span>
+                <span className="text-[#FAF7F2]">{project.id}</span>
               </div>
-              <div className="border-l border-[#342E28] pl-3 font-mono text-[11px] leading-6 text-[#9B9184]">
-                <div>runtime: @hyperframes/engine · 60fps</div>
-                <div className="text-[#D97762]">- easing: linear</div>
-                <div className="text-[#68B8A4]">+ easing: spring(350, 30)</div>
+              <div className="flex items-center justify-between text-[10px] text-[#867C6E]">
+                <span>MCP ENDPOINT</span>
+                <span className="truncate pl-2 text-[#68B8A4]">{mcpUrl}</span>
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-[#867C6E]">
+                <span>ACTIVE AGENT</span>
+                <span className="truncate pl-2 text-[#FAF7F2]">{activeAgentLabel}</span>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {[
-                'Build a 3-scene HyperFrames launch reel with spring titles',
-                'Tighten scene pacing and add lower-third captions',
-                'Sync transitions to beat markers'
-              ].map((prompt) => (
-                <motion.button
-                  whileHover={{ x: 2 }}
-                  whileTap={{ scale: 0.98 }}
-                  key={prompt}
+            {isRemoteArenaAgent && (
+              <div className="flex flex-col gap-2">
+                <button
                   type="button"
-                  onClick={() => setInputText(prompt)}
-                  className="rounded-md border border-[#302A24] bg-[#221E1A] px-2.5 py-1 text-left text-[11px] text-[#BEB4A6] hover:border-[#D95D39]/60 hover:text-[#FAF7F2] transition-colors cursor-pointer"
+                  onClick={() => void handleCopyMcpPrompt()}
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[#D95D39] px-3 font-mono text-[11px] font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] transition-colors cursor-pointer"
                 >
-                  {prompt}
-                </motion.button>
-              ))}
-            </div>
+                  {copiedMcpPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedMcpPrompt ? 'Copied MCP Prompt' : 'Copy MCP Prompt for Arena'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenConnect}
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[#342E28] bg-[#241F1B] px-3 font-mono text-[11px] text-[#DFD7C7] hover:border-[#D95D39] transition-colors cursor-pointer"
+                >
+                  <Plug className="h-3.5 w-3.5 text-[#D97757]" />
+                  Switch to Local CLI Agent
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           filteredActivity.map((entry) => {
@@ -934,15 +951,27 @@ export function StudioWorkspace({
         className="shrink-0 border-t border-[#2A241F] bg-[#191512] px-4 py-3"
       >
         {runError && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[#D95D39]/40 bg-[#D95D39]/12 px-2.5 py-1.5 text-[11px] text-[#F09A7E]">
-            <span>{runError}</span>
-            <button
-              type="button"
-              onClick={onOpenConnect}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              Connect
-            </button>
+          <div className="mb-2 space-y-1.5 rounded-md border border-[#D95D39]/40 bg-[#D95D39]/12 px-2.5 py-2 text-[11px] text-[#F09A7E]">
+            <div>{runError}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {remoteMcpPrompt && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMcpPrompt(remoteMcpPrompt)}
+                  className="inline-flex items-center gap-1 rounded bg-[#D95D39] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FAF7F2] cursor-pointer"
+                >
+                  {copiedMcpPrompt ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedMcpPrompt ? 'Copied' : 'Copy MCP Prompt'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenConnect}
+                className="font-semibold underline cursor-pointer"
+              >
+                Switch Agent
+              </button>
+            </div>
           </div>
         )}
 
@@ -1059,28 +1088,27 @@ export function StudioWorkspace({
           <div className="h-full w-[1.5px] -translate-x-1/2 bg-[#D95D39] shadow-[0_0_8px_rgba(217,93,57,0.7)]" />
         </div>
 
-        {/* V1 · Footage */}
+        {/* V1 · Scenes */}
         <div className="flex min-h-[42px] flex-1 items-center">
-          <div className="w-28 shrink-0 border-r border-[#2A241F] px-3 font-mono text-[10px] text-[#8E8477] sm:w-36 sm:px-3.5 sm:text-[11px]">
-            V1 · Footage
+          <div className="flex w-28 shrink-0 items-center justify-between border-r border-[#2A241F] px-3 font-mono text-[10px] text-[#8E8477] sm:w-36 sm:px-3.5 sm:text-[11px]">
+            <span>V1 · Scenes</span>
+            <button
+              type="button"
+              disabled={savingScene}
+              onClick={() => void handleAddBlankScene()}
+              title="Add blank HyperFrames scene"
+              className="rounded p-0.5 text-[#8E8477] hover:bg-[#2F2A24] hover:text-[#FAF7F2] cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
           </div>
           <div
             onClick={handleRulerScrub}
             className="relative flex h-full flex-1 items-center gap-1.5 overflow-x-auto px-3 py-1.5"
           >
             {project.scenes.length === 0 ? (
-              <div className="flex w-full items-center gap-1.5 opacity-60">
-                {['01_Opening.hf', '02_Architecture.hf', '03_Kinetic_Outro.hf'].map(
-                  (placeholder, idx) => (
-                    <div
-                      key={placeholder}
-                      className="flex h-8 min-w-[110px] items-center rounded-[5px] border border-[#342E28] bg-[#25201C] px-2.5 font-mono text-[11px] text-[#8E8477]"
-                      style={{ flex: idx === 1 ? 1.3 : 1 }}
-                    >
-                      <span className="truncate">{placeholder}</span>
-                    </div>
-                  )
-                )}
+              <div className="font-mono text-[11px] text-[#6B6258]">
+                Empty track — run your agent or click + to add a HyperFrames scene.
               </div>
             ) : (
               <DndContext
@@ -1111,63 +1139,59 @@ export function StudioWorkspace({
           </div>
         </div>
 
-        {/* T1 · Titles */}
+        {/* T1 · Timing */}
         <div className="flex min-h-[40px] flex-1 items-center">
           <div className="w-28 shrink-0 border-r border-[#2A241F] px-3 font-mono text-[10px] text-[#8E8477] sm:w-36 sm:px-3.5 sm:text-[11px]">
-            T1 · Titles
+            T1 · Timing
           </div>
           <div
             onClick={handleRulerScrub}
-            className="relative flex h-full flex-1 cursor-ew-resize items-center px-3 py-1.5"
+            className="relative flex h-full flex-1 cursor-ew-resize items-center gap-1.5 px-3 py-1.5"
           >
-            <div className="relative flex h-7 w-full items-center overflow-hidden rounded-[5px] border border-[#5A3122] bg-[#3B2118] px-3">
-              <span className="truncate font-mono text-[11px] text-[#F0D5C8]">
-                {activeScene ? `${activeScene.id} · hyperframes` : 'title_01 · kinetic_pop'}
-              </span>
-
-              {keyframePositions.map((pct, idx) => {
-                const nearPlayhead = Math.abs(pct - playheadPct) < 6;
+            {project.scenes.length === 0 ? (
+              <div className="font-mono text-[11px] text-[#554C43]">—</div>
+            ) : (
+              project.scenes.map((scene) => {
+                const durPct = ((scene.endMs - scene.startMs) / totalMs) * 100;
+                const durSec = ((scene.endMs - scene.startMs) / 1000).toFixed(1);
                 return (
-                  <span
-                    key={idx}
-                    style={{ left: `${pct}%` }}
-                    className={cn(
-                      'absolute top-1/2 hidden h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border transition-colors sm:block',
-                      nearPlayhead
-                        ? 'border-[#FAF7F2] bg-[#D95D39] shadow-[0_0_8px_rgba(217,93,57,0.8)]'
-                        : 'border-[#D97757] bg-[#3B2118]'
-                    )}
-                  />
+                  <button
+                    key={scene.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      seek(scene.startMs);
+                      handleOpenSceneEditor(scene);
+                    }}
+                    style={{ width: `${Math.max(14, durPct)}%` }}
+                    className="flex h-7 shrink-0 items-center justify-between gap-2 overflow-hidden rounded-[5px] border border-[#5A3122] bg-[#3B2118] px-2.5 text-left hover:border-[#D95D39] cursor-pointer"
+                    title="Click to inspect/edit scene HTML & duration"
+                  >
+                    <span className="truncate font-mono text-[10px] text-[#F0D5C8]">
+                      {scene.id}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-[#D99B84]">
+                      {durSec}s
+                    </span>
+                  </button>
                 );
-              })}
-            </div>
+              })
+            )}
           </div>
         </div>
 
-        {/* A1 · Dialogue */}
+        {/* A1 · Audio */}
         <div className="flex min-h-[40px] flex-1 items-center">
           <div className="w-28 shrink-0 border-r border-[#2A241F] px-3 font-mono text-[10px] text-[#8E8477] sm:w-36 sm:px-3.5 sm:text-[11px]">
-            A1 · Dialogue
+            A1 · Audio
           </div>
           <div
             onClick={handleRulerScrub}
-            className="relative flex h-full flex-1 cursor-ew-resize items-center gap-[2px] px-3 py-1.5 sm:gap-[3px]"
+            className="relative flex h-full flex-1 items-center px-3 py-1.5"
           >
-            {WAVEFORM_BARS.map((height, i) => {
-              const barPct = (i / WAVEFORM_BARS.length) * 100;
-              const lit = Math.abs(barPct - playheadPct) < 4;
-              return (
-                <div key={i} className="flex h-6 flex-1 items-center justify-center">
-                  <div
-                    className={cn(
-                      'w-full rounded-[1px] transition-colors',
-                      lit ? 'bg-[#8FD1C2]' : 'bg-[#5DA997]/80'
-                    )}
-                    style={{ height: `${Math.max(10, Math.round(height * 0.24))}px` }}
-                  />
-                </div>
-              );
-            })}
+            <div className="font-mono text-[11px] text-[#554C43]">
+              No audio track attached
+            </div>
           </div>
         </div>
       </div>
@@ -1543,6 +1567,95 @@ export function StudioWorkspace({
                   </div>
                 </div>
               </motion.aside>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showSceneEditor && activeScene && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+                <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#342E28] bg-[#1C1815] text-[#FAF7F2] shadow-2xl">
+                  <div className="flex items-center justify-between border-b border-[#2C2620] px-5 py-3.5">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-[#D97757]">
+                        HyperFrames Scene Source · {activeScene.id}
+                      </div>
+                      <h3 className="text-sm font-semibold">Edit Scene HTML & Timing</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSceneEditor(false)}
+                      className="rounded-lg p-1.5 text-[#8E8477] hover:bg-[#2A241F] hover:text-[#FAF7F2] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 space-y-3 overflow-y-auto p-5">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="sm:col-span-2">
+                        <label className="block font-mono text-[10px] uppercase tracking-wider text-[#8E8477]">
+                          Scene Title
+                        </label>
+                        <input
+                          value={sceneTitleDraft}
+                          onChange={(e) => setSceneTitleDraft(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-lg border border-[#342E28] bg-[#14110E] px-3 text-xs text-[#FAF7F2] outline-none focus:border-[#D95D39]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-mono text-[10px] uppercase tracking-wider text-[#8E8477]">
+                          Duration (ms)
+                        </label>
+                        <input
+                          type="number"
+                          min={500}
+                          max={120000}
+                          step={500}
+                          value={sceneDurDraft}
+                          onChange={(e) => setSceneDurDraft(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-lg border border-[#342E28] bg-[#14110E] px-3 font-mono text-xs text-[#FAF7F2] outline-none focus:border-[#D95D39]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[#8E8477]">
+                        HyperFrames HTML / CSS / SVG
+                      </label>
+                      <textarea
+                        rows={12}
+                        value={sceneHtmlDraft}
+                        onChange={(e) => setSceneHtmlDraft(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#342E28] bg-[#14110E] p-3 font-mono text-xs leading-relaxed text-[#E7DFD3] outline-none focus:border-[#D95D39]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#2C2620] px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteScene(activeScene.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-1.5 text-xs text-red-300 hover:bg-red-950/60 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete Scene
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowSceneEditor(false)}
+                        className="rounded-lg border border-[#342E28] px-3 py-1.5 text-xs text-[#BEB4A6] hover:text-[#FAF7F2] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingScene}
+                        onClick={() => void handleSaveSceneCode(activeScene.id)}
+                        className="rounded-lg bg-[#D95D39] px-4 py-1.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] cursor-pointer disabled:opacity-60"
+                      >
+                        {savingScene ? 'Saving...' : 'Save Scene'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             )}
           </AnimatePresence>
 

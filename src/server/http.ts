@@ -424,6 +424,25 @@ export function createFramecraftServer(opts: {
             providers.find((p) => p.installed) ??
             providers[0];
           const providerId = body.providerId ?? chosen.id;
+          if (providerId === 'arena') {
+            const proj = db.getProject(body.projectId);
+            const mcpPrompt = [
+              `Use the connected Frame Craft MCP server (http://127.0.0.1:${config.port}/mcp) on project "${proj?.title ?? body.projectId}" (id: ${body.projectId}).`,
+              `Task: ${body.prompt.trim()}`,
+              proj?.connectedFolders?.length
+                ? `Connected local folders: ${proj.connectedFolders.join(', ')} (use browse_connected_folder & read_local_file).`
+                : '',
+              `Author HyperFrames scenes with upsert_scenes and export MP4 with export_video when ready.`
+            ]
+              .filter(Boolean)
+              .join('\n');
+            return sendJson(res, 400, {
+              code: 'REMOTE_MCP_AGENT',
+              error:
+                'Arena (Cloud Sandbox) is a remote MCP client and cannot be spawned as a local CLI. Copy the MCP prompt into your Arena chat, or switch to a local CLI agent (OpenAI Codex, Claude Code, OpenCode, or Cursor) to run headlessly inside Frame Craft.',
+              mcpPrompt
+            });
+          }
           const resolvedBin = installer.resolveBinaryPath(providerId) ?? body.cliCommand ?? chosen.cliCommand;
           const status = runtime.startHeadlessRun({
             projectId: body.projectId,
@@ -926,6 +945,92 @@ export function createFramecraftServer(opts: {
               }
               let cursorMs = 0;
               const normalized = ordered.map((s, idx) => {
+                const dur = Math.max(500, s.endMs - s.startMs);
+                const next = { ...s, order: idx, startMs: cursorMs, endMs: cursorMs + dur };
+                cursorMs += dur;
+                return next;
+              });
+              return { ...cur, scenes: normalized };
+            }
+          });
+          sendJson(res, 200, { project });
+          return;
+        }
+
+        const scenesMatch = pathname.match(/^\/api\/projects\/([^/]+)\/scenes$/);
+        if (scenesMatch && method === 'POST') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            id?: string;
+            title?: string;
+            durationMs?: number;
+            html?: string;
+            notes?: string;
+          };
+          const sceneId = body.id?.trim() || `scene_${Date.now().toString(36)}`;
+          const durationMs = Math.max(500, Math.min(120000, Number(body.durationMs) || 4000));
+          const project = bus.mutateProject({
+            projectId: scenesMatch[1],
+            actor: 'user',
+            action: 'upsert_scene',
+            mutate: (cur) => {
+              if (!cur) throw new Error('Project not found');
+              const existingIdx = cur.scenes.findIndex((s) => s.id === sceneId);
+              const nextTitle = body.title?.trim() || `Scene ${cur.scenes.length + 1}`;
+              const safeTitle = nextTitle.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              const defaultHtml =
+                body.html ??
+                `<div style="width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:64px;box-sizing:border-box;background:#1A1714;color:#FAF7F2;font-family:system-ui,sans-serif;text-align:center;">\n  <h1 style="margin:0;font-size:64px;font-weight:700;letter-spacing:-0.02em;">${safeTitle}</h1>\n</div>`;
+              const updated = [...cur.scenes];
+              if (existingIdx >= 0) {
+                const prev = updated[existingIdx];
+                updated[existingIdx] = {
+                  ...prev,
+                  title: body.title?.trim() || prev.title,
+                  html: body.html ?? prev.html,
+                  notes: body.notes ?? prev.notes,
+                  endMs: prev.startMs + durationMs
+                };
+              } else {
+                const lastEnd = updated.reduce((acc, s) => Math.max(acc, s.endMs), 0);
+                updated.push({
+                  id: sceneId,
+                  kind: 'custom',
+                  title: nextTitle,
+                  order: updated.length,
+                  startMs: lastEnd,
+                  endMs: lastEnd + durationMs,
+                  html: defaultHtml,
+                  css: '',
+                  overlays: [],
+                  notes: body.notes
+                });
+              }
+              let cursorMs = 0;
+              const normalized = updated.map((s, idx) => {
+                const dur = Math.max(500, s.endMs - s.startMs);
+                const next = { ...s, order: idx, startMs: cursorMs, endMs: cursorMs + dur };
+                cursorMs += dur;
+                return next;
+              });
+              return { ...cur, scenes: normalized, targetDurationMs: Math.max(cur.targetDurationMs, cursorMs) };
+            }
+          });
+          sendJson(res, 200, { project, sceneId });
+          return;
+        }
+
+        const sceneDeleteMatch = pathname.match(/^\/api\/projects\/([^/]+)\/scenes\/([^/]+)$/);
+        if (sceneDeleteMatch && method === 'DELETE') {
+          const targetSceneId = decodeURIComponent(sceneDeleteMatch[2]);
+          const project = bus.mutateProject({
+            projectId: sceneDeleteMatch[1],
+            actor: 'user',
+            action: 'delete_scene',
+            mutate: (cur) => {
+              if (!cur) throw new Error('Project not found');
+              const remaining = cur.scenes.filter((s) => s.id !== targetSceneId);
+              let cursorMs = 0;
+              const normalized = remaining.map((s, idx) => {
                 const dur = Math.max(500, s.endMs - s.startMs);
                 const next = { ...s, order: idx, startMs: cursorMs, endMs: cursorMs + dur };
                 cursorMs += dur;

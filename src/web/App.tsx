@@ -51,11 +51,11 @@ import { cn } from './lib/cn';
 
 function initialRoute(): PageRoute {
   const p = window.location.pathname;
-  if (p === '/studio') return 'studio';
+  if (p === '/about') return 'landing';
   if (p === '/info') return 'info';
   if (p === '/how-to-use') return 'how-to-use';
   if (p === '/styles') return 'styles';
-  return 'landing';
+  return 'studio';
 }
 
 export const App: React.FC = () => {
@@ -110,8 +110,8 @@ export const App: React.FC = () => {
   const navigate = (next: PageRoute) => {
     setRoute(next);
     const pathMap: Record<PageRoute, string> = {
-      landing: '/',
-      studio: '/studio',
+      landing: '/about',
+      studio: '/',
       info: '/info',
       'how-to-use': '/how-to-use',
       styles: '/styles'
@@ -364,7 +364,7 @@ export const App: React.FC = () => {
             onClick={() => {
               setMobileMenuOpen(false);
               setActiveProject(null);
-              navigate('landing');
+              navigate('studio');
             }}
             className="flex shrink-0 items-center cursor-pointer"
           >
@@ -919,6 +919,7 @@ export const App: React.FC = () => {
               activity={activity}
               createdVideos={createdVideos}
               defaultOutputDir={defaultOutputDir}
+              mcpUrl={mcpUrl}
               previewKey={previewKey}
               playheadMs={playheadMs}
               isPlaying={isPlaying}
