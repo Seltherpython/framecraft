@@ -111,6 +111,54 @@ export type AgentConnectionState =
   | 'connected'
   | 'error';
 
+export type ProviderRuntimeMode = 'approval-required' | 'full-access';
+
+export interface ProviderEnvVar {
+  name: string;
+  value: string;
+}
+
+// Per-provider agent connectivity settings extracted from T3 Code's
+// ProviderSettingsForm & packages/provider-*/src/settings.ts.
+export interface ProviderConnectivitySettings {
+  enabled: boolean;
+  binaryPath: string;
+  configHomePath: string;
+  launchArgs: string;
+  serverUrl: string;
+  runtimeMode: ProviderRuntimeMode;
+  customModels: string[];
+  environment: ProviderEnvVar[];
+}
+
+export interface GlobalConnectivitySettings {
+  healthCheckIntervalSeconds: number;
+  autoWireMcpOnConnect: boolean;
+  defaultRuntimeMode: ProviderRuntimeMode;
+}
+
+export interface ConnectivitySettingsBundle {
+  global: GlobalConnectivitySettings;
+  providers: Record<AgentProviderId, ProviderConnectivitySettings>;
+}
+
+export interface ConnectionDiagnosisHop {
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'failed' | 'unchecked';
+  detail: string;
+  remediation?: string;
+}
+
+export interface ConnectionDiagnosis {
+  providerId: AgentProviderId;
+  ok: boolean;
+  headline: string;
+  checkedAt: string;
+  latencyMs: number;
+  hops: ConnectionDiagnosisHop[];
+}
+
 export interface AgentCardState {
   id: AgentProviderId;
   name: string;
@@ -123,7 +171,7 @@ export interface AgentCardState {
   needsCodeInput?: boolean;
   selectedModel: string;
   models: string[];
-  // Enriched T3 Code connection fields
+  // Enriched T3 Code connection & connectivity settings fields
   version?: string | null;
   binaryPath?: string | null;
   auth?: ProviderAuthInfo;
@@ -131,4 +179,6 @@ export interface AgentCardState {
   methods?: ProviderAuthMethod[];
   mcpConfigured?: boolean;
   checkedAt?: string;
+  settings?: ProviderConnectivitySettings;
+  diagnosis?: ConnectionDiagnosis;
 }

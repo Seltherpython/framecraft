@@ -4,7 +4,9 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   Cpu,
@@ -14,10 +16,14 @@ import {
   Loader2,
   LogOut,
   Plug,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Send,
+  Settings2,
   ShieldCheck,
   Terminal,
+  Trash2,
   Wrench,
   X,
   XCircle
@@ -86,6 +92,45 @@ export interface ProviderAuthState {
   credentialOwner?: 'framecraft' | 'provider';
 }
 
+export interface ProviderEnvVar {
+  name: string;
+  value: string;
+}
+
+export interface ProviderConnectivitySettings {
+  enabled: boolean;
+  binaryPath: string;
+  configHomePath: string;
+  launchArgs: string;
+  serverUrl: string;
+  runtimeMode: 'approval-required' | 'full-access';
+  customModels: string[];
+  environment: ProviderEnvVar[];
+}
+
+export interface GlobalConnectivitySettings {
+  healthCheckIntervalSeconds: number;
+  autoWireMcpOnConnect: boolean;
+  defaultRuntimeMode: 'approval-required' | 'full-access';
+}
+
+export interface ConnectionDiagnosisHop {
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'failed' | 'unchecked';
+  detail: string;
+  remediation?: string;
+}
+
+export interface ConnectionDiagnosis {
+  providerId: string;
+  ok: boolean;
+  headline: string;
+  checkedAt: string;
+  latencyMs: number;
+  hops: ConnectionDiagnosisHop[];
+}
+
 export interface AgentCardState {
   id: 'codex' | 'claude' | 'opencode' | 'antigravity' | 'cursor' | 'arena';
   name: string;
@@ -111,6 +156,8 @@ export interface AgentCardState {
   methods?: ProviderAuthMethod[];
   mcpConfigured?: boolean;
   checkedAt?: string;
+  settings?: ProviderConnectivitySettings;
+  diagnosis?: ConnectionDiagnosis;
 }
 
 interface TestResult {
@@ -270,6 +317,30 @@ export function AgentConnectModal({
   const [probingAll, setProbingAll] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [detailTab, setDetailTab] = useState<'auth' | 'settings' | 'diagnostics'>('auth');
+
+  // T3 Code Connectivity Settings draft & global settings state
+  const [globalSettings, setGlobalSettings] = useState<GlobalConnectivitySettings>({
+    healthCheckIntervalSeconds: 60,
+    autoWireMcpOnConnect: true,
+    defaultRuntimeMode: 'full-access'
+  });
+  const [settingsDraft, setSettingsDraft] = useState<ProviderConnectivitySettings>({
+    enabled: true,
+    binaryPath: '',
+    configHomePath: '',
+    launchArgs: '',
+    serverUrl: '',
+    runtimeMode: 'full-access',
+    customModels: [],
+    environment: []
+  });
+  const [newCustomModel, setNewCustomModel] = useState('');
+  const [newEnvName, setNewEnvName] = useState('');
+  const [newEnvValue, setNewEnvValue] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [diagnosingId, setDiagnosingId] = useState<string | null>(null);
+  const [diagnoses, setDiagnoses] = useState<Record<string, ConnectionDiagnosis>>({});
 
   const activeCard = cards.find((c) => c.id === selectedId) ?? cards[0]!;
 
@@ -277,6 +348,40 @@ export function AgentConnectModal({
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Sync per-provider connectivity draft whenever active card changes
+  useEffect(() => {
+    if (activeCard.settings) {
+      setSettingsDraft(activeCard.settings);
+    } else {
+      setSettingsDraft({
+        enabled: activeCard.id === 'codex' || activeCard.id === 'claude',
+        binaryPath: '',
+        configHomePath: '',
+        launchArgs: '',
+        serverUrl: '',
+        runtimeMode: 'full-access',
+        customModels: [],
+        environment: []
+      });
+    }
+    if (activeCard.diagnosis) {
+      setDiagnoses((prev) => ({ ...prev, [activeCard.id]: activeCard.diagnosis! }));
+    }
+  }, [activeCard.id, activeCard.settings, activeCard.diagnosis]);
+
+  const loadConnectivitySettings = async () => {
+    try {
+      const res = await fetch('/api/agents/settings');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.settings?.global) setGlobalSettings(data.settings.global);
+        if (data.cards) onUpdateCards(data.cards);
+      }
+    } catch {
+      // non-fatal
+    }
+  };
 
   const refreshProbes = async () => {
     setProbingAll(true);
@@ -293,7 +398,83 @@ export function AgentConnectModal({
 
   useEffect(() => {
     void refreshProbes();
+    void loadConnectivitySettings();
   }, []);
+
+  const handleSaveProviderSettings = async (overrideDraft?: ProviderConnectivitySettings) => {
+    const payload = overrideDraft ?? settingsDraft;
+    setSavingSettings(true);
+    setActionErrors((prev) => ({ ...prev, [activeCard.id]: '' }));
+    try {
+      const res = await fetch(`/api/agents/${activeCard.id}/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'Failed to save connectivity settings');
+      if (data.cards) onUpdateCards(data.cards);
+      if (data.settings) setSettingsDraft(data.settings);
+      setActionNotices((prev) => ({
+        ...prev,
+        [activeCard.id]: 'Saved T3 Code connectivity settings & re-probed provider.'
+      }));
+    } catch (err) {
+      setActionErrors((prev) => ({
+        ...prev,
+        [activeCard.id]: err instanceof Error ? err.message : String(err)
+      }));
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleResetProviderSettings = async () => {
+    setSavingSettings(true);
+    try {
+      const res = await fetch(`/api/agents/${activeCard.id}/settings/reset`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.cards) onUpdateCards(data.cards);
+        if (data.settings) setSettingsDraft(data.settings);
+        setActionNotices((prev) => ({
+          ...prev,
+          [activeCard.id]: 'Reset provider connectivity settings to defaults.'
+        }));
+      }
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveGlobalSettings = async (patch: Partial<GlobalConnectivitySettings>) => {
+    const next = { ...globalSettings, ...patch };
+    setGlobalSettings(next);
+    const res = await fetch('/api/agents/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.settings?.global) setGlobalSettings(data.settings.global);
+      if (data.cards) onUpdateCards(data.cards);
+    }
+  };
+
+  const handleRunDiagnosis = async (agentId: AgentCardState['id']) => {
+    setDiagnosingId(agentId);
+    try {
+      const res = await fetch(`/api/agents/${agentId}/diagnose`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && data.diagnosis) {
+        setDiagnoses((prev) => ({ ...prev, [agentId]: data.diagnosis }));
+        if (data.cards) onUpdateCards(data.cards);
+      }
+    } finally {
+      setDiagnosingId(null);
+    }
+  };
 
   const copyText = (key: string, text: string) => {
     void navigator.clipboard.writeText(text);
@@ -637,6 +818,48 @@ export function AgentConnectModal({
                   </div>
                 </div>
 
+                {/* T3 Code Mode Tabs: Connect & Auth | Connectivity Settings | Diagnostics & MCP */}
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DFD7C7] bg-[#F3EFE6] p-1">
+                  {(
+                    [
+                      { id: 'auth', label: 'Connect & Auth', icon: Plug },
+                      { id: 'settings', label: 'Connectivity Settings', icon: Settings2 },
+                      { id: 'diagnostics', label: 'Diagnostics & MCP', icon: Activity }
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = detailTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setDetailTab(tab.id);
+                          if (tab.id === 'diagnostics' && !diagnoses[activeCard.id]) {
+                            void handleRunDiagnosis(activeCard.id);
+                          }
+                        }}
+                        className={cn(
+                          'relative inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-mono text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                          active ? 'text-[#1F1C18]' : 'text-[#5F574C] hover:text-[#1F1C18]'
+                        )}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="t3-detail-tab-pill"
+                            transition={SPRING_SNAPPY}
+                            className="absolute inset-0 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] shadow-xs"
+                          />
+                        )}
+                        <Icon className={cn('relative z-10 h-3.5 w-3.5', active ? 'text-[#D95D39]' : 'text-[#867C6E]')} />
+                        <span className="relative z-10">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {detailTab === 'auth' && (
+                  <>
                 {/* Live Diagnostics Strip */}
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="rounded-xl border border-[#DFD7C7] bg-[#F3EFE6]/80 px-3.5 py-2.5">
@@ -1018,6 +1241,490 @@ export function AgentConnectModal({
                     )}
                   </div>
                 </div>
+                  </>
+                )}
+
+                {detailTab === 'settings' && (
+                  <div className="space-y-4">
+                    {/* Enable Provider Toggle */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[#DFD7C7] bg-[#F3EFE6] px-4 py-3">
+                      <div>
+                        <div className="text-xs font-semibold text-[#1F1C18]">
+                          Enable {activeCard.name}
+                        </div>
+                        <div className="text-[11px] text-[#5F574C]">
+                          Allow Frame Craft to probe, connect, and launch sessions with this provider.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settingsDraft.enabled}
+                        onClick={() =>
+                          setSettingsDraft((s) => ({ ...s, enabled: !s.enabled }))
+                        }
+                        className={cn(
+                          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer',
+                          settingsDraft.enabled
+                            ? 'border-[#3D7A6E] bg-[#3D7A6E]'
+                            : 'border-[#CEC3AE] bg-[#DFD7C7]'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block h-4 w-4 rounded-full bg-[#FAF7F2] shadow-xs transition-transform',
+                            settingsDraft.enabled ? 'translate-x-5' : 'translate-x-1'
+                          )}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Binary Path + Config Home Path (T3 Code ProviderSettingsForm) */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                        <label className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          Binary Path Override
+                        </label>
+                        <input
+                          value={settingsDraft.binaryPath}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, binaryPath: e.target.value }))
+                          }
+                          placeholder={activeCard.binaryPath || activeCard.binaryName}
+                          className="mt-1.5 h-9 w-full rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-3 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                        />
+                        <p className="mt-1 text-[11px] text-[#867C6E]">
+                          Use when nvm/fnm/homebrew keeps `{activeCard.binaryName}` off PATH. Leave blank to auto-detect.
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                        <label className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          {activeCard.id === 'codex'
+                            ? 'CODEX_HOME Path'
+                            : activeCard.id === 'claude'
+                              ? 'CLAUDE_CONFIG_DIR Path'
+                              : 'Provider Config Home'}
+                        </label>
+                        <input
+                          value={settingsDraft.configHomePath}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, configHomePath: e.target.value }))
+                          }
+                          placeholder={
+                            activeCard.id === 'codex'
+                              ? '~/.codex'
+                              : activeCard.id === 'claude'
+                                ? '~/.claude'
+                                : 'Default system home'
+                          }
+                          className="mt-1.5 h-9 w-full rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-3 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                        />
+                        <p className="mt-1 text-[11px] text-[#867C6E]">
+                          Custom home directory for credentials, auth state, and provider config.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Launch Arguments + Server URL / Runtime Mode */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                        <label className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          Launch Arguments
+                        </label>
+                        <input
+                          value={settingsDraft.launchArgs}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, launchArgs: e.target.value }))
+                          }
+                          placeholder="e.g. --sandbox workspace-write"
+                          className="mt-1.5 h-9 w-full rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-3 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                        />
+                        <p className="mt-1 text-[11px] text-[#867C6E]">
+                          Extra CLI flags passed when Frame Craft launches {activeCard.name}.
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                        <label className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          {activeCard.id === 'opencode' || activeCard.id === 'cursor' || activeCard.id === 'arena'
+                            ? 'Server / Endpoint URL'
+                            : 'Session Runtime Mode'}
+                        </label>
+                        {activeCard.id === 'opencode' || activeCard.id === 'cursor' || activeCard.id === 'arena' ? (
+                          <input
+                            value={settingsDraft.serverUrl}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({ ...s, serverUrl: e.target.value }))
+                            }
+                            placeholder={
+                              activeCard.id === 'opencode'
+                                ? 'http://127.0.0.1:4096'
+                                : 'https://api.example.com'
+                            }
+                            className="mt-1.5 h-9 w-full rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-3 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                          />
+                        ) : (
+                          <div className="mt-1.5 grid h-9 grid-cols-2 rounded-lg border border-[#DFD7C7] bg-[#EAE3D5] p-0.5 font-mono text-[11px]">
+                            {(
+                              [
+                                { id: 'full-access', label: 'Full Access' },
+                                { id: 'approval-required', label: 'Ask Approval' }
+                              ] as const
+                            ).map((mode) => (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft((s) => ({ ...s, runtimeMode: mode.id }))
+                                }
+                                className={cn(
+                                  'rounded-md transition-colors cursor-pointer',
+                                  settingsDraft.runtimeMode === mode.id
+                                    ? 'bg-[#FCFBF8] font-semibold text-[#1F1C18] shadow-xs'
+                                    : 'text-[#5F574C]'
+                                )}
+                              >
+                                {mode.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <p className="mt-1 text-[11px] text-[#867C6E]">
+                          {activeCard.id === 'opencode'
+                            ? 'Leave blank to spawn local OpenCode server automatically.'
+                            : 'Controls autonomous HyperFrames MCP execution permissions.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Custom Models (T3 Code CustomModelEditor) */}
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                      <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                        Custom Model Slugs
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#867C6E]">
+                        Add custom or gateway model IDs to appear in {activeCard.name}&apos;s model picker.
+                      </p>
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          value={newCustomModel}
+                          onChange={(e) => setNewCustomModel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const slug = newCustomModel.trim();
+                              if (slug && !settingsDraft.customModels.includes(slug)) {
+                                setSettingsDraft((s) => ({
+                                  ...s,
+                                  customModels: [...s.customModels, slug]
+                                }));
+                                setNewCustomModel('');
+                              }
+                            }
+                          }}
+                          placeholder="e.g. claude-opus-4-6 or gpt-5.3-codex"
+                          className="h-8 flex-1 rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-3 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const slug = newCustomModel.trim();
+                            if (slug && !settingsDraft.customModels.includes(slug)) {
+                              setSettingsDraft((s) => ({
+                                ...s,
+                                customModels: [...s.customModels, slug]
+                              }));
+                              setNewCustomModel('');
+                            }
+                          }}
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add
+                        </Button>
+                      </div>
+                      {settingsDraft.customModels.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {settingsDraft.customModels.map((slug) => (
+                            <span
+                              key={slug}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DFD7C7] bg-[#F3EFE6] px-2.5 py-1 font-mono text-[11px] text-[#1F1C18]"
+                            >
+                              <span>{slug}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft((s) => ({
+                                    ...s,
+                                    customModels: s.customModels.filter((m) => m !== slug)
+                                  }))
+                                }
+                                className="text-[#867C6E] hover:text-[#D95D39] cursor-pointer"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Provider Environment Variables (T3 Code providers.instances[].environment) */}
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-3.5">
+                      <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                        Launch Environment Variables
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#867C6E]">
+                        Injected when probing or running {activeCard.name} (e.g. gateway URLs, Bedrock/Vertex flags).
+                      </p>
+                      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
+                        <input
+                          value={newEnvName}
+                          onChange={(e) => setNewEnvName(e.target.value)}
+                          placeholder="VAR_NAME"
+                          className="h-8 rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-2.5 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39] sm:col-span-5"
+                        />
+                        <input
+                          value={newEnvValue}
+                          onChange={(e) => setNewEnvValue(e.target.value)}
+                          placeholder="value"
+                          className="h-8 rounded-lg border border-[#DFD7C7] bg-[#FAF7F2] px-2.5 font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39] sm:col-span-5"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="sm:col-span-2"
+                          onClick={() => {
+                            const name = newEnvName.trim();
+                            if (!name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return;
+                            setSettingsDraft((s) => ({
+                              ...s,
+                              environment: [
+                                ...s.environment.filter((e) => e.name !== name),
+                                { name, value: newEnvValue }
+                              ]
+                            }));
+                            setNewEnvName('');
+                            setNewEnvValue('');
+                          }}
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add
+                        </Button>
+                      </div>
+                      {settingsDraft.environment.length > 0 && (
+                        <div className="mt-2.5 space-y-1.5">
+                          {settingsDraft.environment.map((item) => (
+                            <div
+                              key={item.name}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[#DFD7C7] bg-[#F3EFE6] px-2.5 py-1.5 font-mono text-[11px]"
+                            >
+                              <div className="min-w-0 truncate text-[#1F1C18]">
+                                <span className="font-semibold">{item.name}</span>=
+                                <span className="text-[#5F574C]">
+                                  {/KEY|TOKEN|SECRET|PASS/i.test(item.name) ? '••••••••' : item.value}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft((s) => ({
+                                    ...s,
+                                    environment: s.environment.filter((e) => e.name !== item.name)
+                                  }))
+                                }
+                                className="shrink-0 text-[#867C6E] hover:text-[#D95D39] cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {actionError && (
+                      <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                        {actionError}
+                      </div>
+                    )}
+                    {actionNotice && (
+                      <div className="rounded-xl border border-[#3D7A6E]/35 bg-[#3D7A6E]/10 px-3.5 py-2.5 font-mono text-xs text-[#2A5E54]">
+                        ✓ {actionNotice}
+                      </div>
+                    )}
+
+                    {/* Save & Reset Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DFD7C7] pt-3.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingSettings}
+                        onClick={() => void handleResetProviderSettings()}
+                        className="gap-1.5"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="accent"
+                        size="md"
+                        disabled={savingSettings}
+                        onClick={() => void handleSaveProviderSettings()}
+                        className="gap-1.5 px-5 font-semibold"
+                      >
+                        {savingSettings ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Check className="h-4 w-4" />
+                        )}
+                        Save Connectivity Settings
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {detailTab === 'diagnostics' && (
+                  <div className="space-y-4">
+                    {/* 5-Hop T3 Code Connection Diagnosis */}
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                            T3 Code Multi-Hop Connection Diagnosis
+                          </div>
+                          <p className="mt-0.5 text-xs font-medium text-[#1F1C18]">
+                            {diagnoses[activeCard.id]?.headline ??
+                              `Run a 5-hop check on ${activeCard.name} binary, auth, and HyperFrames MCP.`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={wiringId === activeCard.id}
+                            onClick={() => void handleWireMcp(activeCard.id)}
+                          >
+                            <Wrench className="h-3 w-3 text-[#3D7A6E]" />
+                            Re-wire MCP Config
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="accent"
+                            size="xs"
+                            disabled={diagnosingId === activeCard.id}
+                            onClick={() => void handleRunDiagnosis(activeCard.id)}
+                          >
+                            {diagnosingId === activeCard.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Activity className="h-3 w-3" />
+                            )}
+                            Run Diagnosis
+                          </Button>
+                        </div>
+                      </div>
+
+                      {diagnoses[activeCard.id] && (
+                        <div className="mt-3.5 space-y-2">
+                          {diagnoses[activeCard.id]!.hops.map((hop) => (
+                            <div
+                              key={hop.id}
+                              className="flex items-start gap-2.5 rounded-lg border border-[#EAE3D5] bg-[#FAF7F2] px-3 py-2 text-xs"
+                            >
+                              {hop.status === 'ok' ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#3D7A6E]" />
+                              ) : hop.status === 'failed' ? (
+                                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C84327]" />
+                              ) : (
+                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9822B]" />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-[#1F1C18]">{hop.label}</div>
+                                <div className="font-mono text-[11px] text-[#5F574C]">{hop.detail}</div>
+                                {hop.remediation && (
+                                  <div className="mt-1 text-[11px] font-medium text-[#A93C1E]">
+                                    Fix: {hop.remediation}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Global Connectivity Preferences */}
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 space-y-3">
+                      <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                        Global Agent Connectivity Settings
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-semibold text-[#1F1C18]">
+                            Auto-wire HyperFrames MCP on connect
+                          </div>
+                          <div className="text-[11px] text-[#5F574C]">
+                            Automatically registers {mcpUrl} into {MCP_PATHS[activeCard.id] ?? 'native MCP config'}.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={globalSettings.autoWireMcpOnConnect}
+                          onClick={() =>
+                            void handleSaveGlobalSettings({
+                              autoWireMcpOnConnect: !globalSettings.autoWireMcpOnConnect
+                            })
+                          }
+                          className={cn(
+                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer',
+                            globalSettings.autoWireMcpOnConnect
+                              ? 'border-[#3D7A6E] bg-[#3D7A6E]'
+                              : 'border-[#CEC3AE] bg-[#DFD7C7]'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'inline-block h-4 w-4 rounded-full bg-[#FAF7F2] shadow-xs transition-transform',
+                              globalSettings.autoWireMcpOnConnect ? 'translate-x-5' : 'translate-x-1'
+                            )}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DFD7C7] pt-3">
+                        <div>
+                          <div className="text-xs font-semibold text-[#1F1C18]">
+                            Provider Health Probe Interval
+                          </div>
+                          <div className="text-[11px] text-[#5F574C]">
+                            Seconds between background CLI status checks (10–600s).
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={10}
+                            max={600}
+                            value={globalSettings.healthCheckIntervalSeconds}
+                            onChange={(e) =>
+                              void handleSaveGlobalSettings({
+                                healthCheckIntervalSeconds: Number(e.target.value) || 60
+                              })
+                            }
+                            className="h-8 w-20 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] px-2.5 text-center font-mono text-xs text-[#1F1C18] outline-none focus:border-[#D95D39]"
+                          />
+                          <span className="font-mono text-xs text-[#5F574C]">sec</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </motion.div>
             </AnimatePresence>
           </div>

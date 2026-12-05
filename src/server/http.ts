@@ -108,6 +108,7 @@ export function createFramecraftServer(opts: {
     config.port
   );
   runtime.setCredentialStore(installer.authService.getCredentialStore());
+  runtime.setSettingsStore(installer.authService.getSettingsStore());
   void installer.probeAll().catch(() => {
     // Non-blocking startup probe
   });
@@ -320,6 +321,72 @@ export function createFramecraftServer(opts: {
           if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
           const cards = await installer.logoutAgent(body.agentId);
           sendJson(res, 200, { cards });
+          return;
+        }
+
+        // T3 Code Agent Connectivity Settings & Multi-Hop Connection Diagnosis
+        if (method === 'GET' && pathname === '/api/agents/settings') {
+          sendJson(res, 200, {
+            settings: installer.authService.getConnectivitySettings(),
+            cards: installer.listAgentCards()
+          });
+          return;
+        }
+
+        if (method === 'PATCH' && pathname === '/api/agents/settings') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+          const updated = installer.authService.updateGlobalConnectivitySettings(body);
+          sendJson(res, 200, {
+            settings: updated,
+            cards: installer.listAgentCards()
+          });
+          return;
+        }
+
+        const agentSettingsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/settings$/);
+        if (agentSettingsMatch && method === 'PATCH') {
+          const agentId = agentSettingsMatch[1] as AgentProviderId;
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+          const resData = await installer.authService.updateProviderSettings(agentId, body);
+          sendJson(res, 200, {
+            ...resData,
+            allSettings: installer.authService.getConnectivitySettings(),
+            cards: installer.listAgentCards()
+          });
+          return;
+        }
+
+        const agentSettingsResetMatch = pathname.match(/^\/api\/agents\/([^/]+)\/settings\/reset$/);
+        if (agentSettingsResetMatch && method === 'POST') {
+          const agentId = agentSettingsResetMatch[1] as AgentProviderId;
+          const resData = await installer.authService.resetProviderSettings(agentId);
+          sendJson(res, 200, {
+            ...resData,
+            allSettings: installer.authService.getConnectivitySettings(),
+            cards: installer.listAgentCards()
+          });
+          return;
+        }
+
+        const agentDiagnoseMatch = pathname.match(/^\/api\/agents\/([^/]+)\/diagnose$/);
+        if (agentDiagnoseMatch && method === 'POST') {
+          const agentId = agentDiagnoseMatch[1] as AgentProviderId;
+          const diagnosis = await installer.authService.diagnoseProvider(agentId);
+          sendJson(res, 200, {
+            diagnosis,
+            cards: installer.listAgentCards()
+          });
+          return;
+        }
+
+        const agentRewireMatch = pathname.match(/^\/api\/agents\/([^/]+)\/rewire-mcp$/);
+        if (agentRewireMatch && method === 'POST') {
+          const agentId = agentRewireMatch[1] as AgentProviderId;
+          const resData = await installer.authService.rewireMcp(agentId);
+          sendJson(res, 200, {
+            ...resData,
+            cards: installer.listAgentCards()
+          });
           return;
         }
 

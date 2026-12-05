@@ -17,13 +17,19 @@ import type {
   AgentCardState,
   AgentConnectionState,
   AgentProviderId,
+  ConnectionDiagnosis,
+  ConnectionDiagnosisHop,
+  ConnectivitySettingsBundle,
+  GlobalConnectivitySettings,
   ProviderAuthInteraction,
   ProviderAuthMethod,
   ProviderAuthResponse,
   ProviderAuthState,
+  ProviderConnectivitySettings,
   ProviderProbeSnapshot
 } from './contracts.js';
 import { ProviderCredentialStore } from './credentialStore.js';
+import { ProviderSettingsStore } from './providerSettingsStore.js';
 import { isAgentMcpConfigured, wireAgentMcpConfig } from './mcpWiring.js';
 import { probeProvider, resolveProviderBinary, stripAnsi } from './providerProbes.js';
 
@@ -220,7 +226,9 @@ function openExternalBrowser(url: string): void {
 export class ProviderAuthService {
   private agentsRoot: string;
   private credentialStore: ProviderCredentialStore;
+  private settingsStore: ProviderSettingsStore;
   private probes = new Map<AgentProviderId, ProviderProbeSnapshot>();
+  private diagnoses = new Map<AgentProviderId, ConnectionDiagnosis>();
   private authStates = new Map<AgentProviderId, ProviderAuthState>();
   private activeFlows = new Map<AgentProviderId, ActiveAuthFlow>();
   private installingAgents = new Set<AgentProviderId>();
@@ -233,11 +241,189 @@ export class ProviderAuthService {
     this.agentsRoot = path.join(getDataDir(), 'agents');
     fs.mkdirSync(this.agentsRoot, { recursive: true });
     this.credentialStore = new ProviderCredentialStore(this.agentsRoot);
+    this.settingsStore = new ProviderSettingsStore(getDataDir());
     this.ensureBrowserCaptureHelper();
   }
 
   getCredentialStore(): ProviderCredentialStore {
     return this.credentialStore;
+  }
+
+  getSettingsStore(): ProviderSettingsStore {
+    return this.settingsStore;
+  }
+
+  getConnectivitySettings(): ConnectivitySettingsBundle {
+    return this.settingsStore.readAll();
+  }
+
+  updateGlobalConnectivitySettings(patch: Partial<GlobalConnectivitySettings>): ConnectivitySettingsBundle {
+    const updated = this.settingsStore.updateGlobalSettings(patch);
+    this.broadcastCards();
+    return updated;
+  }
+
+  async updateProviderSettings(
+    agentId: AgentProviderId,
+    patch: Partial<ProviderConnectivitySettings>
+  ): Promise<{ settings: ProviderConnectivitySettings; card: AgentCardState | undefined }> {
+    const settings = this.settingsStore.updateProviderSettings(agentId, patch);
+    await this.probeOne(agentId);
+    const card = this.listAgentCards().find((c) => c.id === agentId);
+    return { settings, card };
+  }
+
+  async resetProviderSettings(
+    agentId: AgentProviderId
+  ): Promise<{ settings: ProviderConnectivitySettings; card: AgentCardState | undefined }> {
+    const settings = this.settingsStore.resetProviderSettings(agentId);
+    await this.probeOne(agentId);
+    const card = this.listAgentCards().find((c) => c.id === agentId);
+    return { settings, card };
+  }
+
+  async rewireMcp(agentId: AgentProviderId): Promise<{ ok: boolean; mcpConfigured: boolean; card?: AgentCardState }> {
+    wireAgentMcpConfig(agentId, this.port);
+    try {
+      this.installSkillFn(agentId);
+    } catch {
+      // non-fatal
+    }
+    await this.probeOne(agentId);
+    const card = this.listAgentCards().find((c) => c.id === agentId);
+    return { ok: true, mcpConfigured: isAgentMcpConfigured(agentId), card };
+  }
+
+  /**
+   * Multi-hop connection diagnosis adapted from T3 Code's `ConnectionDiagnosisDetails`.
+   */
+  async diagnoseProvider(agentId: AgentProviderId): Promise<ConnectionDiagnosis> {
+    const def = PROVIDER_CATALOG.find((p) => p.id === agentId);
+    if (!def) throw new Error(`Unknown provider: ${agentId}`);
+    const t0 = Date.now();
+    const settings = this.settingsStore.getProviderSettings(agentId);
+    const snap = await this.probeOne(agentId);
+    const hops: ConnectionDiagnosisHop[] = [];
+
+    // Hop 1: Provider enabled state
+    hops.push({
+      id: 'enabled',
+      label: 'Provider Enabled',
+      status: settings.enabled ? 'ok' : 'warning',
+      detail: settings.enabled
+        ? `${def.name} is enabled in Connectivity Settings.`
+        : `${def.name} is toggled off in Connectivity Settings.`,
+      remediation: settings.enabled ? undefined : 'Turn on "Enable Provider" under Connectivity Settings.'
+    });
+
+    // Hop 2: Binary path resolution
+    const hasExplicitPath = Boolean(settings.binaryPath);
+    if (snap.binaryPath) {
+      hops.push({
+        id: 'binary',
+        label: 'CLI Binary Resolution',
+        status: 'ok',
+        detail: `${hasExplicitPath ? 'Custom binary path' : 'Auto-detected binary'}: ${snap.binaryPath}`
+      });
+    } else if (!def.npmPackage) {
+      hops.push({
+        id: 'binary',
+        label: 'CLI Binary Resolution',
+        status: 'ok',
+        detail: `No local CLI binary required for ${def.name} MCP bridge.`
+      });
+    } else {
+      hops.push({
+        id: 'binary',
+        label: 'CLI Binary Resolution',
+        status: hasExplicitPath ? 'failed' : 'warning',
+        detail: hasExplicitPath
+          ? `Configured binary path not found: ${settings.binaryPath}`
+          : `Could not find \`${def.binaryName}\` on PATH or sandbox.`,
+        remediation: hasExplicitPath
+          ? 'Verify the absolute Binary Path in Connectivity Settings or clear it to auto-detect.'
+          : `Install ${def.npmPackage} or set an explicit Binary Path in Connectivity Settings.`
+      });
+    }
+
+    // Hop 3: Version & CLI reachability
+    if (snap.version) {
+      hops.push({
+        id: 'version',
+        label: 'Runtime Reachability',
+        status: 'ok',
+        detail: `${def.binaryName} v${snap.version} responded cleanly (${snap.latencyMs ?? 0}ms).`
+      });
+    } else if (!def.npmPackage) {
+      hops.push({
+        id: 'version',
+        label: 'Runtime Reachability',
+        status: 'ok',
+        detail: 'Local HTTP MCP transport ready.'
+      });
+    } else {
+      hops.push({
+        id: 'version',
+        label: 'Runtime Reachability',
+        status: snap.binaryPath ? 'warning' : 'unchecked',
+        detail: snap.binaryPath
+          ? `Binary exists at ${snap.binaryPath} but did not report a semver version.`
+          : 'Skipped until binary is installed or configured.'
+      });
+    }
+
+    // Hop 4: Authentication & credentials
+    if (snap.auth.status === 'authenticated') {
+      hops.push({
+        id: 'auth',
+        label: 'Account Authentication',
+        status: 'ok',
+        detail: `Authenticated${snap.auth.label ? ` (${snap.auth.label})` : ''}${snap.auth.email ? ` · ${snap.auth.email}` : ''}.`
+      });
+    } else {
+      hops.push({
+        id: 'auth',
+        label: 'Account Authentication',
+        status: 'failed',
+        detail: `Not signed in to ${def.name}.`,
+        remediation:
+          def.id === 'codex'
+            ? 'Use ChatGPT Browser OAuth or run `codex login`.'
+            : def.id === 'claude'
+              ? 'Run `claude auth login` or click Connect in the Connect & Auth tab.'
+              : `Open the Connect & Auth tab to sign in to ${def.name}.`
+      });
+    }
+
+    // Hop 5: HyperFrames MCP Wiring
+    hops.push({
+      id: 'mcp',
+      label: 'HyperFrames MCP Config',
+      status: snap.mcpConfigured ? 'ok' : 'warning',
+      detail: snap.mcpConfigured
+        ? `Frame Craft MCP endpoint (http://127.0.0.1:${this.port}/mcp) is registered.`
+        : 'Frame Craft MCP endpoint is not yet written to this provider config.',
+      remediation: snap.mcpConfigured ? undefined : 'Click "Re-wire MCP Config" below to register Frame Craft automatically.'
+    });
+
+    const failed = hops.filter((h) => h.status === 'failed');
+    const warnings = hops.filter((h) => h.status === 'warning');
+    const ok = failed.length === 0 && snap.auth.status === 'authenticated';
+    const headline = ok
+      ? `${def.name} is connected and ready for HyperFrames.`
+      : failed[0]?.detail ?? warnings[0]?.detail ?? `${def.name} needs setup.`;
+
+    const diagnosis: ConnectionDiagnosis = {
+      providerId: agentId,
+      ok,
+      headline,
+      checkedAt: new Date().toISOString(),
+      latencyMs: Date.now() - t0,
+      hops
+    };
+    this.diagnoses.set(agentId, diagnosis);
+    this.broadcastCards();
+    return diagnosis;
   }
 
   getSandboxDir(agentId: AgentProviderId): string {
@@ -262,7 +448,8 @@ if (url) {
   resolveBinaryPath(agentId: string): string | null {
     const def = PROVIDER_CATALOG.find((p) => p.id === agentId);
     if (!def) return null;
-    return resolveProviderBinary(this.agentsRoot, def.id, def.binaryCandidates);
+    const settings = this.settingsStore.getProviderSettings(def.id);
+    return resolveProviderBinary(this.agentsRoot, def.id, def.binaryCandidates, settings.binaryPath);
   }
 
   private defaultAuthState(def: ProviderDefinition): ProviderAuthState {
@@ -304,13 +491,17 @@ if (url) {
   async probeOne(agentId: AgentProviderId): Promise<ProviderProbeSnapshot> {
     const def = PROVIDER_CATALOG.find((p) => p.id === agentId);
     if (!def) throw new Error(`Unknown provider: ${agentId}`);
+    const settings = this.settingsStore.getProviderSettings(def.id);
+    const providerEnv = this.settingsStore.buildProviderEnv(def.id, process.env);
     const snap = await probeProvider({
       agentId: def.id,
       agentsRoot: this.agentsRoot,
       credentialStore: this.credentialStore,
       defaultModels: def.models,
       binaryCandidates: def.binaryCandidates,
-      busConnectedAgentName: this.bus.getAgentSession().agentName
+      busConnectedAgentName: this.bus.getAgentSession().agentName,
+      settings,
+      providerEnv
     });
     this.probes.set(def.id, snap);
 
@@ -365,8 +556,11 @@ if (url) {
       const snap = this.probes.get(def.id);
       const authState = this.getAuthState(def.id);
       const meta = this.credentialStore.readMetadata(def.id);
+      const settings = this.settingsStore.getProviderSettings(def.id);
+      const diagnosis = this.diagnoses.get(def.id);
       const bin = snap ? snap.binaryPath : this.resolveBinaryPath(def.id);
-      const models = snap && snap.models.length > 0 ? snap.models : def.models;
+      const baseModels = snap && snap.models.length > 0 ? snap.models : def.models;
+      const models = Array.from(new Set([...settings.customModels, ...baseModels]));
       const selectedModel = meta.selectedModel ?? models[0]!;
       const mcpConfigured = snap ? snap.mcpConfigured : isAgentMcpConfigured(def.id);
 
@@ -435,7 +629,9 @@ if (url) {
         authState,
         methods: def.methods,
         mcpConfigured,
-        checkedAt: snap?.checkedAt
+        checkedAt: snap?.checkedAt,
+        settings,
+        diagnosis
       };
     });
   }

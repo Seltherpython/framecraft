@@ -10,10 +10,13 @@ import type { FramecraftDb } from './db.js';
 import { summarizeConnectedFolders } from './localFolders.js';
 import { generateSkillMarkdown } from './mcp.js';
 import {
+  expandTilde,
+  parseLaunchArgs,
   wireAgentMcpConfig,
   writeRuntimeMcpConfigFile,
   type AgentProviderId,
-  type ProviderCredentialStore
+  type ProviderCredentialStore,
+  type ProviderSettingsStore
 } from './t3AgentConnect/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -49,11 +52,16 @@ export class HeadlessAgentRuntime {
     private db: FramecraftDb,
     private bus: CommandBus,
     private port: number,
-    private credentialStore?: ProviderCredentialStore
+    private credentialStore?: ProviderCredentialStore,
+    private settingsStore?: ProviderSettingsStore
   ) {}
 
   setCredentialStore(store: ProviderCredentialStore): void {
     this.credentialStore = store;
+  }
+
+  setSettingsStore(store: ProviderSettingsStore): void {
+    this.settingsStore = store;
   }
 
   getStatus(): AgentRuntimeStatus {
@@ -183,18 +191,31 @@ export class HeadlessAgentRuntime {
       .filter(Boolean)
       .join('\n');
 
-    // Ensure MCP config is wired before spawning
-    wireAgentMcpConfig(opts.providerId as AgentProviderId, this.port);
+    const providerId = opts.providerId as AgentProviderId;
+    const providerSettings = this.settingsStore?.getProviderSettings(providerId);
+    const globalSettings = this.settingsStore?.getGlobalSettings();
+
+    // Ensure MCP config is wired before spawning when autoWireMcpOnConnect is enabled (T3 Code setting)
+    if (globalSettings?.autoWireMcpOnConnect !== false) {
+      wireAgentMcpConfig(providerId, this.port);
+    }
     const mcpConfigPath = writeRuntimeMcpConfigFile(path.join(getDataDir(), 'runtime'), this.port);
-    const { cmd, args } = this.buildCliArgs(
+    const effectiveCli = providerSettings?.binaryPath
+      ? expandTilde(providerSettings.binaryPath)
+      : opts.cliCommand;
+    const { cmd, args: baseArgs } = this.buildCliArgs(
       opts.providerId,
-      opts.cliCommand,
+      effectiveCli,
       fullPrompt,
       opts.modelName,
       mcpConfigPath
     );
+    const extraArgs = providerSettings?.launchArgs ? parseLaunchArgs(providerSettings.launchArgs) : [];
+    const args = [...extraArgs, ...baseArgs];
 
-    const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
+    const env: NodeJS.ProcessEnv = this.settingsStore
+      ? this.settingsStore.buildProviderEnv(providerId, { ...process.env, NO_COLOR: '1' })
+      : { ...process.env, NO_COLOR: '1' };
     // Forward Codex PKCE OAuth access token if present and not overridden
     if (opts.providerId === 'codex' && this.credentialStore) {
       const creds = this.credentialStore.readCredentials('codex');

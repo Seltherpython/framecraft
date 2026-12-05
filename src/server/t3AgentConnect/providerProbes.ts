@@ -2,9 +2,15 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentProviderId, ProviderAuthInfo, ProviderProbeSnapshot } from './contracts.js';
+import type {
+  AgentProviderId,
+  ProviderAuthInfo,
+  ProviderConnectivitySettings,
+  ProviderProbeSnapshot
+} from './contracts.js';
 import type { ProviderCredentialStore } from './credentialStore.js';
 import { isAgentMcpConfigured } from './mcpWiring.js';
+import { expandTilde } from './providerSettingsStore.js';
 
 const DEFAULT_PROBE_TIMEOUT_MS = 4_500;
 const MAX_PROBE_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -128,14 +134,36 @@ export function spawnAndCollect(
 }
 
 /**
- * Resolves a CLI binary from private sandbox first (`~/.framecraft/agents/<id>/node_modules/.bin`),
- * then system `$PATH`.
+ * Resolves a CLI binary:
+ * 1) Explicit T3 Code `binaryPath` override (from Connectivity Settings),
+ * 2) Private sandbox (`~/.framecraft/agents/<id>/node_modules/.bin`),
+ * 3) System `$PATH`.
  */
 export function resolveProviderBinary(
   agentsRoot: string,
   agentId: AgentProviderId,
-  binaryNames: string[]
+  binaryNames: string[],
+  binaryPathOverride?: string
 ): string | null {
+  const override = binaryPathOverride ? expandTilde(binaryPathOverride) : '';
+  if (override) {
+    if (fs.existsSync(override)) return override;
+    // Allow bare command name in override (e.g. "codex-beta")
+    const checker = process.platform === 'win32' ? 'where' : 'which';
+    try {
+      const out = execFileSync(checker, [override], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 2000
+      });
+      const first = out.split(/\r?\n/)[0]?.trim();
+      if (first) return first;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   const sandboxBinDir = path.join(agentsRoot, agentId, 'node_modules', '.bin');
   for (const binName of binaryNames) {
     const candidates =
@@ -317,10 +345,20 @@ export async function probeProvider(opts: {
   defaultModels: string[];
   binaryCandidates: string[];
   busConnectedAgentName?: string;
+  settings?: ProviderConnectivitySettings;
+  providerEnv?: NodeJS.ProcessEnv;
 }): Promise<ProviderProbeSnapshot> {
   const t0 = Date.now();
   const checkedAt = new Date().toISOString();
-  const binaryPath = resolveProviderBinary(opts.agentsRoot, opts.agentId, opts.binaryCandidates);
+  const customModels = opts.settings?.customModels ?? [];
+  const mergedDefaultModels = Array.from(new Set([...customModels, ...opts.defaultModels]));
+  const probeEnv = providerProbeEnvironment(opts.providerEnv ?? process.env);
+  const binaryPath = resolveProviderBinary(
+    opts.agentsRoot,
+    opts.agentId,
+    opts.binaryCandidates,
+    opts.settings?.binaryPath
+  );
   const mcpConfigured = isAgentMcpConfigured(opts.agentId);
   const storedCreds = opts.credentialStore.readCredentials(opts.agentId);
   const storedMeta = opts.credentialStore.readMetadata(opts.agentId);
@@ -328,7 +366,10 @@ export async function probeProvider(opts: {
   // Version probe if binary exists
   let version: string | null = null;
   if (binaryPath) {
-    const ver = await spawnAndCollect(binaryPath, ['--version'], { timeoutMs: 4_000 });
+    const ver = await spawnAndCollect(binaryPath, ['--version'], {
+      timeoutMs: 4_000,
+      env: probeEnv
+    });
     if (ver.code === 0) {
       version = parseGenericCliVersion(ver.stdout || ver.stderr);
     }
@@ -337,7 +378,7 @@ export async function probeProvider(opts: {
   // ── CODEX PROBE (T3 Code CodexChatGptAuth + CodexProvider app-server) ──
   if (opts.agentId === 'codex') {
     let auth: ProviderAuthInfo = { status: 'unauthenticated' };
-    let models = opts.defaultModels;
+    let models = mergedDefaultModels;
 
     if (storedCreds && storedCreds.accessToken && storedCreds.expiresAt > Date.now() - 60_000) {
       auth = {
@@ -351,14 +392,16 @@ export async function probeProvider(opts: {
     if (binaryPath) {
       const appProbe = await probeCodexAppServer(binaryPath);
       if (appProbe?.version && !version) version = appProbe.version;
-      if (appProbe?.models && appProbe.models.length > 0) models = appProbe.models;
+      if (appProbe?.models && appProbe.models.length > 0) {
+        models = Array.from(new Set([...customModels, ...appProbe.models]));
+      }
       if (appProbe?.auth && auth.status !== 'authenticated') {
         auth = appProbe.auth;
       }
     }
 
     if (auth.status !== 'authenticated') {
-      const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+      const codexHome = probeEnv.CODEX_HOME || path.join(os.homedir(), '.codex');
       const authJson = readJsonFileSafe(path.join(codexHome, 'auth.json'));
       if (authJson && (authJson.tokens || authJson.OPENAI_API_KEY)) {
         auth = {
@@ -438,7 +481,7 @@ export async function probeProvider(opts: {
       version,
       status: ready ? 'ready' : 'warning',
       auth,
-      models: opts.defaultModels,
+      models: mergedDefaultModels,
       checkedAt,
       mcpConfigured,
       latencyMs: Date.now() - t0,
@@ -453,7 +496,7 @@ export async function probeProvider(opts: {
   // ── OPENCODE PROBE (T3 Code provider-opencode/status.ts) ──
   if (opts.agentId === 'opencode') {
     let auth: ProviderAuthInfo = { status: 'unauthenticated' };
-    let models = opts.defaultModels;
+    let models = mergedDefaultModels;
 
     const xdgData = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
     const authJson = readJsonFileSafe(path.join(xdgData, 'opencode', 'auth.json'));
@@ -519,7 +562,7 @@ export async function probeProvider(opts: {
       version,
       status: ready ? 'ready' : 'warning',
       auth,
-      models: opts.defaultModels,
+      models: mergedDefaultModels,
       checkedAt,
       mcpConfigured,
       latencyMs: Date.now() - t0,
@@ -556,7 +599,7 @@ export async function probeProvider(opts: {
       version,
       status: ready ? 'ready' : 'warning',
       auth,
-      models: opts.defaultModels,
+      models: mergedDefaultModels,
       checkedAt,
       mcpConfigured,
       latencyMs: Date.now() - t0,
@@ -584,7 +627,7 @@ export async function probeProvider(opts: {
           ...(storedMeta.tunnelUrl ? { endpoint: storedMeta.tunnelUrl } : {})
         }
       : { status: 'unauthenticated' },
-    models: opts.defaultModels,
+    models: mergedDefaultModels,
     checkedAt,
     mcpConfigured: activeArena,
     latencyMs: Date.now() - t0,

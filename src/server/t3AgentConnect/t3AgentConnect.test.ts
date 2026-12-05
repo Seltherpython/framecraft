@@ -8,6 +8,8 @@ import { FramecraftDb } from '../db.js';
 import {
   ProviderAuthService,
   ProviderCredentialStore,
+  ProviderSettingsStore,
+  parseLaunchArgs,
   renderAuthCallbackPage,
   validateOAuthCallbackUrl,
   writeRuntimeMcpConfigFile
@@ -188,6 +190,66 @@ test('ProviderAuthService manages Arena credentials flow, cancellation, model se
     const cancelled = await svc.cancelAuth('arena');
     assert.equal(cancelled.authState.phase, 'cancelled');
 
+    // T3 Code Connectivity Settings + Custom Models + 5-Hop Connection Diagnosis
+    const updated = await svc.updateProviderSettings('codex', {
+      enabled: true,
+      binaryPath: '/custom/bin/codex',
+      configHomePath: '~/.codex-work',
+      launchArgs: '--sandbox "workspace-write" --quiet',
+      runtimeMode: 'approval-required',
+      customModels: ['gpt-5.3-codex-custom'],
+      environment: [{ name: 'OPENAI_ORG_ID', value: 'org_123' }]
+    });
+    assert.equal(updated.settings.binaryPath, '/custom/bin/codex');
+    assert.ok(updated.card?.models.includes('gpt-5.3-codex-custom'));
+    assert.equal(updated.card?.settings?.runtimeMode, 'approval-required');
+
+    const diag = await svc.diagnoseProvider('codex');
+    assert.equal(diag.providerId, 'codex');
+    assert.equal(diag.hops.length, 5);
+    assert.equal(diag.hops[0].id, 'enabled');
+    assert.equal(diag.hops[1].id, 'binary');
+    assert.equal(diag.hops[1].status, 'failed');
+
+    const reset = await svc.resetProviderSettings('codex');
+    assert.equal(reset.settings.binaryPath, '');
+    assert.deepEqual(reset.settings.customModels, []);
+
     db.close();
+  });
+});
+
+test('ProviderSettingsStore persists T3 Code connectivity settings, env mapping, and launch args', async () => {
+  await withTempEnv((dir) => {
+    const store = new ProviderSettingsStore(dir);
+    assert.equal(store.getProviderSettings('codex').enabled, true);
+    assert.equal(store.getProviderSettings('claude').enabled, true);
+    assert.equal(store.getProviderSettings('cursor').enabled, false);
+
+    store.updateProviderSettings('claude', {
+      configHomePath: '/tmp/claude-cfg',
+      launchArgs: '--model "claude-opus-4" --verbose',
+      environment: [
+        { name: 'CLAUDE_CODE_USE_BEDROCK', value: '1' },
+        { name: 'INVALID-KEY!', value: 'ignored' }
+      ]
+    });
+
+    const env = store.buildProviderEnv('claude', { PATH: '/usr/bin' });
+    assert.equal(env.CLAUDE_CONFIG_DIR, '/tmp/claude-cfg');
+    assert.equal(env.CLAUDE_CODE_USE_BEDROCK, '1');
+    assert.equal(env['INVALID-KEY!'], undefined);
+    assert.deepEqual(parseLaunchArgs(store.getProviderSettings('claude').launchArgs), [
+      '--model',
+      'claude-opus-4',
+      '--verbose'
+    ]);
+
+    const updatedGlobal = store.updateGlobalSettings({
+      healthCheckIntervalSeconds: 30,
+      autoWireMcpOnConnect: false
+    });
+    assert.equal(updatedGlobal.global.healthCheckIntervalSeconds, 30);
+    assert.equal(updatedGlobal.global.autoWireMcpOnConnect, false);
   });
 });
