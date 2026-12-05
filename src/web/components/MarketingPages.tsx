@@ -23,6 +23,7 @@ import {
 } from './Primitives';
 import { Button } from './ui';
 import { SmoothScroll } from './SmoothScroll';
+import { BrandLogo } from './BrandLogo';
 
 export type PageRoute = 'studio' | 'landing' | 'info' | 'how-to-use' | 'styles';
 
@@ -553,10 +554,7 @@ export function LandingPage({
         <footer className="border-t border-[#DFD7C7] bg-[#F3EFE6]/60">
           <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 py-7 text-xs text-[#5F574C] sm:flex-row sm:items-center sm:px-6">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#D95D39] font-mono text-xs font-bold text-[#FAF7F2]">
-                F
-              </span>
-              <span className="font-display text-base font-bold text-[#1F1C18]">framecraft</span>
+              <BrandLogo size="sm" />
               <span className="text-[#CEC3AE]">·</span>
               <span className="font-mono text-[11px] text-[#867C6E]">HyperFrames + T3 Code Auth</span>
             </div>

@@ -28,6 +28,7 @@ import type {
 } from '../shared/contracts';
 import type { StylePreset } from '../styles/index';
 import { AgentConnectModal, type AgentCardState, type AgentProviderInfo } from './components/AgentConnectModal';
+import { BrandLogo } from './components/BrandLogo';
 import { AgentCursorOverlay, type CursorState } from './components/AgentCursorOverlay';
 import { HowToUsePage, InfoPage, LandingPage, type PageRoute } from './components/MarketingPages';
 import {
@@ -296,16 +297,9 @@ export const App: React.FC = () => {
               setActiveProject(null);
               navigate('landing');
             }}
-            className="flex shrink-0 items-center gap-2 text-sm font-bold text-[#1F1C18] cursor-pointer sm:gap-2.5"
+            className="flex shrink-0 items-center cursor-pointer"
           >
-            <motion.span
-              whileHover={{ rotate: -4, scale: 1.05 }}
-              transition={SPRING_SNAPPY}
-              className="grid h-7 w-7 place-items-center rounded-lg bg-[#D95D39] font-display text-sm font-black text-[#FAF7F2] shadow-sm"
-            >
-              F
-            </motion.span>
-            <span className="font-display text-base tracking-tight text-[#1F1C18]">framecraft</span>
+            <BrandLogo size="md" />
           </button>
 
           <nav className="hidden items-center gap-1 lg:flex">
