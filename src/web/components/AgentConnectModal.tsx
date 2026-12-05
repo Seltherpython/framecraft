@@ -32,6 +32,7 @@ import type { AgentSessionInfo } from '../../shared/contracts';
 import { SPRING_SNAPPY, SPRING_TRANSITION } from './Primitives';
 import { Badge, Button } from './ui';
 import { cn } from '../lib/cn';
+import { AcpHeadlessPanel } from './AcpHeadlessPanel';
 
 export interface AgentProviderInfo {
   id: string;
@@ -291,12 +292,14 @@ export function AgentConnectModal({
   cards: incomingCards,
   session,
   mcpUrl,
+  projectId,
   onUpdateCards,
   onClose
 }: {
   cards: AgentCardState[];
   session: AgentSessionInfo;
   mcpUrl: string;
+  projectId?: string | null;
   onUpdateCards: (cards: AgentCardState[]) => void;
   onClose: () => void;
 }) {
@@ -317,7 +320,7 @@ export function AgentConnectModal({
   const [probingAll, setProbingAll] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [detailTab, setDetailTab] = useState<'auth' | 'settings' | 'diagnostics'>('auth');
+  const [detailTab, setDetailTab] = useState<'auth' | 'settings' | 'diagnostics' | 'headless'>('auth');
 
   // T3 Code Connectivity Settings draft & global settings state
   const [globalSettings, setGlobalSettings] = useState<GlobalConnectivitySettings>({
@@ -824,7 +827,8 @@ export function AgentConnectModal({
                     [
                       { id: 'auth', label: 'Connect & Auth', icon: Plug },
                       { id: 'settings', label: 'Connectivity Settings', icon: Settings2 },
-                      { id: 'diagnostics', label: 'Diagnostics & MCP', icon: Activity }
+                      { id: 'diagnostics', label: 'Diagnostics & MCP', icon: Activity },
+                      { id: 'headless', label: 'Headless (ACP)', icon: Terminal }
                     ] as const
                   ).map((tab) => {
                     const Icon = tab.icon;
@@ -1584,6 +1588,10 @@ export function AgentConnectModal({
                       </Button>
                     </div>
                   </div>
+                )}
+
+                {detailTab === 'headless' && (
+                  <AcpHeadlessPanel projectId={projectId ?? null} />
                 )}
 
                 {detailTab === 'diagnostics' && (

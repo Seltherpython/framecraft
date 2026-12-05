@@ -9,6 +9,7 @@ import { getPublicConfig, loadConfig } from './server/config.js';
 import { FramecraftDb } from './server/db.js';
 import { createFramecraftServer } from './server/http.js';
 import { generateSkillMarkdown } from './server/mcp.js';
+import { probeAcpProviders, installManagedAcpAgent } from './server/acp/registry.js';
 
 function parseFlag(args: string[], name: string): string | undefined {
   const idx = args.indexOf(name);
@@ -86,6 +87,51 @@ async function main(): Promise<void> {
 
   if (cmd === 'config') {
     console.log(JSON.stringify(getPublicConfig({ ...cfg, port, host }), null, 2));
+    return;
+  }
+
+  if (cmd === 'acp') {
+    const action = args[1] ?? 'list';
+
+    if (action === 'list') {
+      const providers = await probeAcpProviders();
+      for (const p of providers) {
+        const where = p.binaryPath ?? 'not installed';
+        const ver = p.version ? ` (${p.version})` : '';
+        console.log(`[${p.installed ? 'READY' : '  -- '}] ${p.id.padEnd(12)} ${p.transport.padEnd(18)} ${where}${ver}`);
+      }
+      console.log('\nInstall an adapter with: framecraft acp install <id>');
+      return;
+    }
+
+    if (action === 'install') {
+      const providerId = args[2];
+      if (!providerId) {
+        console.error('Usage: framecraft acp install <claude|opencode|cursor|antigravity>');
+        process.exitCode = 1;
+        return;
+      }
+      console.log(`Installing ACP adapter for ${providerId} into the managed tools directory...`);
+      const result = await installManagedAcpAgent(providerId, {
+        version: parseFlag(args, '--version'),
+        onLog: (line) => {
+          const trimmed = line.trim();
+          if (trimmed) console.log(trimmed);
+        }
+      });
+      if (result.ok) {
+        console.log(`\nInstalled: ${result.binaryPath}`);
+        if (result.version) console.log(`Version:   ${result.version}`);
+        console.log(`Directory: ${result.dir}`);
+      } else {
+        console.error(`\nInstall failed: ${result.error}`);
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    console.error('Unknown acp action. Use: framecraft acp list | framecraft acp install <id>');
+    process.exitCode = 1;
     return;
   }
 

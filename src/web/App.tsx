@@ -947,6 +947,7 @@ export const App: React.FC = () => {
             cards={agentCards}
             session={session}
             mcpUrl={mcpUrl}
+            projectId={activeProject?.id ?? null}
             onUpdateCards={setAgentCards}
             onClose={() => setShowConnect(false)}
           />

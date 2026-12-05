@@ -28,6 +28,9 @@ import {
 import { generateSkillMarkdown, McpHandler } from './mcp.js';
 import { detectLocalProviders } from './providers.js';
 import { HeadlessAgentRuntime } from './agentRuntime.js';
+import { AcpSessionManager } from './acp/session.js';
+import { probeAcpProviders, installManagedAcpAgent } from './acp/registry.js';
+import { ACP_PROVIDERS } from './acp/providers.js';
 import { AgentInstallerService } from './agentInstaller.js';
 import type { AgentProviderId, ProviderAuthResponse } from './t3AgentConnect/index.js';
 
@@ -109,11 +112,21 @@ export function createFramecraftServer(opts: {
   );
   runtime.setCredentialStore(installer.authService.getCredentialStore());
   runtime.setSettingsStore(installer.authService.getSettingsStore());
+
+  // Headless ACP connectivity: one persistent agent connection per project.
+  const acp = new AcpSessionManager(
+    db,
+    bus,
+    config.port,
+    installer.authService.getSettingsStore(),
+    config.host,
+    config.localToken
+  );
   void installer.probeAll().catch(() => {
     // Non-blocking startup probe
   });
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
     const pathname = url.pathname;
     const method = req.method ?? 'GET';
@@ -458,6 +471,198 @@ export function createFramecraftServer(opts: {
 
         if (method === 'POST' && pathname === '/api/agent/stop') {
           sendJson(res, 200, { status: runtime.stop() });
+          return;
+        }
+
+        // ── Headless ACP connectivity ───────────────────────────────────────
+        if (method === 'GET' && pathname === '/api/acp/providers') {
+          const overrides: Record<string, string | undefined> = {};
+          for (const def of ACP_PROVIDERS) {
+            overrides[def.id] = installer.authService
+              .getSettingsStore()
+              .getProviderSettings(def.id as never)?.binaryPath;
+          }
+          const providers = await probeAcpProviders({ overrides });
+          const sessions = acp.listSessions();
+          sendJson(res, 200, { providers, sessions });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/install') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            providerId?: string;
+            version?: string;
+          };
+          if (!body.providerId) {
+            sendJson(res, 400, { error: 'providerId is required' });
+            return;
+          }
+          const result = await installManagedAcpAgent(body.providerId, {
+            version: body.version,
+            onLog: (line) =>
+              bus.recordActivity({
+                actor: 'system',
+                kind: 'system',
+                title: `Installing ${body.providerId} ACP adapter`,
+                detail: line.slice(-1200)
+              })
+          });
+          sendJson(res, result.ok ? 200 : 500, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/connect') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            projectId?: string;
+            providerId?: string;
+            permissionMode?: 'supervised' | 'auto-accept-edits' | 'auto' | 'full-access';
+            modelId?: string;
+            cwd?: string;
+          };
+          if (!body.projectId || !body.providerId) {
+            sendJson(res, 400, { error: 'projectId and providerId are required' });
+            return;
+          }
+          try {
+            const session = await acp.attach({
+              projectId: body.projectId,
+              providerId: body.providerId,
+              permissionMode: body.permissionMode,
+              modelId: body.modelId,
+              cwd: body.cwd
+            });
+            sendJson(res, 200, {
+              sessionId: session.state?.sessionId ?? null,
+              authStatus: session.state?.authStatus ?? 'unknown',
+              providerId: session.providerId,
+              transport: session.transport,
+              agentName: session.agentName,
+              agentInfo: session.state?.agentInfo ?? null,
+              authMethods: session.state?.authMethods ?? [],
+              capabilities: session.state?.capabilities ?? {}
+            });
+          } catch (err) {
+            sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/prompt') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            projectId?: string;
+            prompt?: string;
+          };
+          if (!body.projectId || !body.prompt?.trim()) {
+            sendJson(res, 400, { error: 'projectId and prompt are required' });
+            return;
+          }
+          const attached = acp.getSession(body.projectId);
+          if (!attached) {
+            sendJson(res, 409, { error: 'No agent is attached to this project. Connect one first.' });
+            return;
+          }
+          if (attached.state?.authStatus === 'logged-out') {
+            sendJson(res, 409, {
+              error: 'The attached agent reports no credentials. Sign in with its CLI, then reconnect.'
+            });
+            return;
+          }
+          try {
+            // Respond 202 immediately: the turn streams over SSE as acp_event.
+            void acp
+              .prompt(body.projectId, body.prompt.trim())
+              .catch((err) =>
+                bus.recordActivity({
+                  projectId: body.projectId,
+                  actor: 'agent',
+                  kind: 'error',
+                  title: 'Agent turn failed',
+                  detail: err instanceof Error ? err.message : String(err)
+                })
+              );
+            sendJson(res, 202, { accepted: true });
+          } catch (err) {
+            sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/cancel') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { projectId?: string };
+          if (!body.projectId) {
+            sendJson(res, 400, { error: 'projectId is required' });
+            return;
+          }
+          const cancelled = await acp.cancel(body.projectId);
+          sendJson(res, 200, { cancelled });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/permission') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            projectId?: string;
+            optionId?: string | null;
+          };
+          if (!body.projectId) {
+            sendJson(res, 400, { error: 'projectId is required' });
+            return;
+          }
+          const resolved = acp.resolvePermission(body.projectId, body.optionId ?? null);
+          sendJson(res, 200, { resolved });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/authenticate') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            projectId?: string;
+            methodId?: string;
+          };
+          if (!body.projectId) {
+            sendJson(res, 400, { error: 'projectId is required' });
+            return;
+          }
+          try {
+            await acp.authenticate(body.projectId, body.methodId);
+            sendJson(res, 200, { authenticated: true });
+          } catch (err) {
+            sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/acp/session') {
+          const projectId = url.searchParams.get('projectId');
+          if (!projectId) {
+            sendJson(res, 400, { error: 'projectId is required' });
+            return;
+          }
+          const session = acp.getSession(projectId);
+          sendJson(res, 200, {
+            session: session
+              ? {
+                  projectId: session.projectId,
+                  providerId: session.providerId,
+                  transport: session.transport,
+                  agentName: session.agentName,
+                  startedAt: session.startedAt,
+                  sessionId: session.state?.sessionId ?? null,
+                  authMethods: session.state?.authMethods ?? [],
+                  authStatus: session.state?.authStatus ?? 'unknown'
+                }
+              : null,
+            events: acp.getEvents(projectId).slice(-100)
+          });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/acp/disconnect') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { projectId?: string };
+          if (!body.projectId) {
+            sendJson(res, 400, { error: 'projectId is required' });
+            return;
+          }
+          const disconnected = acp.detach(body.projectId);
+          sendJson(res, 200, { disconnected });
           return;
         }
 
@@ -1073,4 +1278,8 @@ export function createFramecraftServer(opts: {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Web UI not built yet. Run `npm run build`.');
   });
+
+  // Close every headless agent connection when the server shuts down.
+  server.on('close', () => acp.shutdown());
+  return server;
 }

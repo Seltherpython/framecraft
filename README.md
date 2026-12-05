@@ -68,7 +68,36 @@ npx @framecraft/cli checklist [--json]
 
 # Install framecraft MCP skill for a specific agent
 npx @framecraft/cli install-skill --agent <claude|codex|opencode|antigravity|cursor>
+
+# Headless agents: list what is installed, then install an adapter
+npx @framecraft/cli acp list
+npx @framecraft/cli acp install <claude|opencode|cursor|antigravity>
 ```
+
+### Headless agents (ACP)
+
+FrameCraft can drive agents itself instead of waiting for one to connect to the MCP
+server. It speaks the [Agent Client Protocol](https://agentclientprotocol.com) over
+stdio: it spawns the adapter, opens a session in your project directory, mounts its
+own MCP server into that session, and streams every `session/update` into the studio
+activity feed. Claude, OpenCode, Cursor and Antigravity use ACP; Codex uses its native
+`codex app-server` transport.
+
+Open **Connect → Headless (ACP)** in the studio to install, connect and prompt an
+agent, pick a permission mode (Supervised, Auto-accept edits, Auto, Full access), and
+answer approval requests. Agents you have already signed into with their own CLI are
+reused — FrameCraft never handles your credentials, and it will say so plainly when an
+adapter reports no login instead of hanging on the first prompt.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/acp/providers` | Passive probe of every adapter plus attached sessions |
+| `POST /api/acp/install` | Managed install into `~/.framecraft/tools/<agent>` |
+| `POST /api/acp/connect` | Open a persistent session for a project |
+| `POST /api/acp/prompt` | Start a turn (streams over SSE) |
+| `POST /api/acp/cancel` | Cancel the in-flight turn |
+| `POST /api/acp/permission` | Answer a supervised approval request |
+| `GET /api/acp/session` | Session state, auth status and recent protocol events |
 
 ---
 
