@@ -9,7 +9,9 @@ import {
   Clapperboard,
   Download,
   Film,
+  Folder,
   FolderOpen,
+  FolderPlus,
   Info,
   Menu,
   Palette,
@@ -23,6 +25,7 @@ import type {
   AgentSessionInfo,
   AspectRatio,
   ChecklistItem,
+  CreatedVideo,
   ExportFormat,
   Project
 } from '../shared/contracts';
@@ -30,6 +33,7 @@ import type { StylePreset } from '../styles/index';
 import { AgentConnectModal, type AgentCardState, type AgentProviderInfo } from './components/AgentConnectModal';
 import { BrandLogo } from './components/BrandLogo';
 import { AgentCursorOverlay, type CursorState } from './components/AgentCursorOverlay';
+import { FolderPickerModal } from './components/FolderPickerModal';
 import { HowToUsePage, InfoPage, LandingPage, type PageRoute } from './components/MarketingPages';
 import {
   MicroNoiseOverlay,
@@ -72,25 +76,33 @@ export const App: React.FC = () => {
   });
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [mcpUrl, setMcpUrl] = useState('http://127.0.0.1:4321/mcp');
+  const [defaultOutputDir, setDefaultOutputDir] = useState('~/FrameCraft/Videos');
+  const [createdVideos, setCreatedVideos] = useState<CreatedVideo[]>([]);
 
   // Modals & mobile nav
   const [showConnect, setShowConnect] = useState(false);
   const [showChecklist, setShowChecklist] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [folderPickerTarget, setFolderPickerTarget] = useState<
+    null | 'new-source' | 'new-output' | 'active-output'
+  >(null);
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
 
-  // Project creation
+  // Project creation (Clean 6-step workflow: Title + Video Prompt + Aspect Ratio + Local Folders + Output Folder)
   const [newTitle, setNewTitle] = useState('');
-  const [newMode, setNewMode] = useState<'create' | 'edit'>('create');
+  const [newPrompt, setNewPrompt] = useState('');
   const [newAspect, setNewAspect] = useState<AspectRatio>('16:9');
-  const [newDemo, setNewDemo] = useState(false);
+  const [newConnectedFolders, setNewConnectedFolders] = useState<string[]>([]);
+  const [newOutputDir, setNewOutputDir] = useState('');
+  const [createError, setCreateError] = useState('');
 
   // Playback & Export
   const [playheadMs, setPlayheadMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [previewKey, setPreviewKey] = useState(0);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('mp4');
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [cursor, setCursor] = useState<CursorState>({ visible: false, x: 240, y: 200, label: 'Agent' });
   const noteInputRef = useRef<HTMLInputElement | null>(null);
@@ -128,6 +140,10 @@ export const App: React.FC = () => {
       }
       setActivity(data.activity ?? []);
       if (data.mcpUrl) setMcpUrl(data.mcpUrl);
+      if (data.defaultOutputDir) {
+        setDefaultOutputDir(data.defaultOutputDir);
+        setNewOutputDir((cur) => cur || data.defaultOutputDir);
+      }
     };
     void load();
 
@@ -165,9 +181,18 @@ export const App: React.FC = () => {
           setPreviewKey((k) => k + 1);
         } else if (msg.action === 'job_update') {
           const p = msg.payload;
-          if (p.status === 'done') setExportStatus(`Export complete: ${p.outputPath}`);
-          else if (p.status === 'error') setExportStatus(`Export failed: ${p.error}`);
-          else setExportStatus(`Rendering... ${p.progress ?? 0}%`);
+          if (p.status === 'done') {
+            setExportProgress(100);
+            setExportStatus(`Saved to local folder: ${p.outputPath}`);
+            if (p.projectId) void refreshCreatedVideos(p.projectId);
+          } else if (p.status === 'error') {
+            setExportProgress(null);
+            setExportStatus(`Render failed: ${p.error}`);
+            if (p.projectId) void refreshCreatedVideos(p.projectId);
+          } else {
+            setExportProgress(typeof p.progress === 'number' ? p.progress : 10);
+            setExportStatus(`Rendering via HyperFrames... ${p.progress ?? 0}%`);
+          }
         }
       } catch {
         // Ignore malformed SSE event
@@ -208,6 +233,22 @@ export const App: React.FC = () => {
     return () => clearInterval(id);
   }, [isPlaying, activeProject]);
 
+  const refreshCreatedVideos = async (projectId: string) => {
+    const res = await fetch(`/api/projects/${projectId}/videos`);
+    if (res.ok) {
+      const data = await res.json();
+      setCreatedVideos(data.videos ?? []);
+    }
+  };
+
+  useEffect(() => {
+    if (activeProject) {
+      void refreshCreatedVideos(activeProject.id);
+    } else {
+      setCreatedVideos([]);
+    }
+  }, [activeProject?.id]);
+
   const openChecklist = async () => {
     setShowChecklist(true);
     const res = await fetch('/api/checklist');
@@ -219,21 +260,28 @@ export const App: React.FC = () => {
 
   const createProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateError('');
+    const title = newTitle.trim() || (newPrompt.trim() ? newPrompt.trim().slice(0, 42) : 'Untitled Video');
     const res = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: newTitle.trim() || 'Untitled video',
-        mode: newMode,
+        title,
+        prompt: newPrompt.trim(),
         aspectRatio: newAspect,
-        isProductDemo: newDemo
+        connectedFolders: newConnectedFolders,
+        outputDir: newOutputDir.trim() || defaultOutputDir
       })
     });
-    if (res.ok) {
-      const { project } = await res.json();
-      setActiveProject(project);
-      setNewTitle('');
+    const data = await res.json();
+    if (!res.ok) {
+      setCreateError(data.error ?? 'Could not create project');
+      return;
     }
+    setActiveProject(data.project);
+    setNewTitle('');
+    setNewPrompt('');
+    setNewConnectedFolders([]);
   };
 
   const createProjectWithStyle = async (styleId: string, styleName: string) => {
@@ -241,16 +289,29 @@ export const App: React.FC = () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: `${styleName} Cut`,
-        mode: 'create',
+        title: `${styleName} Video`,
         aspectRatio: '16:9',
-        styleId
+        styleId,
+        outputDir: defaultOutputDir
       })
     });
     if (res.ok) {
       const { project } = await res.json();
       setActiveProject(project);
       navigate('studio');
+    }
+  };
+
+  const updateActiveProjectOutputDir = async (dir: string) => {
+    if (!activeProject) return;
+    const res = await fetch(`/api/projects/${activeProject.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ outputDir: dir })
+    });
+    if (res.ok) {
+      const { project } = await res.json();
+      setActiveProject(project);
     }
   };
 
@@ -268,13 +329,21 @@ export const App: React.FC = () => {
 
   const triggerExport = async () => {
     if (!activeProject) return;
-    setExportStatus('Starting local render engine...');
+    setExportProgress(5);
+    setExportStatus('Starting local HyperFrames render...');
     const res = await fetch(`/api/projects/${activeProject.id}/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: exportFormat })
+      body: JSON.stringify({
+        format: exportFormat,
+        outputDir: activeProject.outputDir || defaultOutputDir
+      })
     });
-    if (!res.ok) setExportStatus('Failed to start export.');
+    const data = await res.json();
+    if (!res.ok) {
+      setExportProgress(null);
+      setExportStatus(data.error ?? 'Failed to start render.');
+    }
   };
 
   const connectedCard = agentCards.find((c) => c.status === 'connected');
@@ -563,124 +632,217 @@ export const App: React.FC = () => {
         {route === 'studio' && !activeProject && (
           <PageTransition key="studio-list" routeKey="studio-list">
             <SmoothScroll>
-              <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 sm:py-12">
-                <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#DFD7C7] pb-6">
+              <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
+                <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#DFD7C7] pb-5">
                   <div>
                     <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
-                      HyperFrames Studio Workspace
+                      Frame Craft Studio
                     </p>
-                    <h1 className="mt-1.5 font-display text-3xl font-semibold text-[#1F1C18] sm:text-4xl">
-                      Compositions
+                    <h1 className="mt-1 font-display text-3xl font-semibold text-[#1F1C18] sm:text-4xl">
+                      Your Video Projects
                     </h1>
                   </div>
-                  <div className="flex items-center gap-2 font-mono text-[11px] text-[#5F574C]">
-                    <span className="h-2 w-2 rounded-full bg-[#3D7A6E]" />
-                    <span>100% Local SQLite · Zero API Keys</span>
-                  </div>
+                  {!agentDisplayName ? (
+                    <Button
+                      variant="accent"
+                      size="sm"
+                      onClick={() => setShowConnect(true)}
+                      className="gap-1.5 font-semibold"
+                    >
+                      <Plug className="h-3.5 w-3.5" />
+                      <span>Step 1: Connect Your Agent</span>
+                    </Button>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 rounded-full border border-[#3D7A6E]/35 bg-[#3D7A6E]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#2E6258]">
+                      <span className="h-2 w-2 rounded-full bg-[#3D7A6E]" />
+                      <span>{agentDisplayName} Connected</span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Unslopped Bespoke Project Composer Bar with Animated layoutId Controls */}
+                {/* Clean Guided New Project Form (Steps 2–4 + Step 6 Local Output Folder) */}
                 <form
                   onSubmit={createProject}
-                  className="relative mt-7 flex flex-col gap-3 overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 shadow-[0_2px_10px_rgba(31,28,24,0.04)] lg:flex-row lg:flex-wrap lg:items-center"
+                  className="relative mt-6 space-y-4 overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-5 shadow-[0_2px_12px_rgba(31,28,24,0.04)] sm:p-6"
                 >
                   <TopEdgeHighlight />
-                  <input
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="New composition title (e.g. Q4 Product Launch Cut)"
-                    className="h-10 w-full rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3.5 text-sm text-[#1F1C18] placeholder-[#867C6E] outline-none focus:border-[#D95D39] transition-colors lg:min-w-[240px] lg:flex-1"
-                  />
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {/* Segmented Mode Control */}
-                    <div className="inline-flex h-10 items-center rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] p-1 text-xs">
-                      {(['create', 'edit'] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setNewMode(m)}
-                          className={cn(
-                            'relative h-full rounded-lg px-3 font-medium capitalize transition-colors cursor-pointer',
-                            newMode === m ? 'font-semibold text-[#1F1C18]' : 'text-[#5F574C]'
-                          )}
-                        >
-                          {newMode === m && (
-                            <motion.span
-                              layoutId="composer-mode-pill"
-                              transition={SPRING_SNAPPY}
-                              className="absolute inset-0 rounded-lg bg-[#FCFBF8] shadow-xs"
-                            />
-                          )}
-                          <span className="relative z-10">{m}</span>
-                        </button>
-                      ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-xl font-semibold text-[#1F1C18]">
+                        Start a New Video
+                      </h2>
+                      <p className="text-xs text-[#5F574C]">
+                        Explain the video you want, pick an aspect ratio, and optionally connect local folders for your agent to browse.
+                      </p>
                     </div>
+                  </div>
 
-                    {/* Segmented Aspect Ratio Control */}
-                    <div className="inline-flex h-10 items-center rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] p-1 font-mono text-xs">
-                      {(['16:9', '9:16', '1:1'] as AspectRatio[]).map((ar) => (
-                        <button
-                          key={ar}
-                          type="button"
-                          onClick={() => setNewAspect(ar)}
-                          className={cn(
-                            'relative h-full rounded-lg px-2.5 transition-colors cursor-pointer',
-                            newAspect === ar ? 'font-semibold text-[#1F1C18]' : 'text-[#5F574C]'
-                          )}
-                        >
-                          {newAspect === ar && (
-                            <motion.span
-                              layoutId="composer-aspect-pill"
-                              transition={SPRING_SNAPPY}
-                              className="absolute inset-0 rounded-lg bg-[#FCFBF8] shadow-xs"
-                            />
-                          )}
-                          <span className="relative z-10">{ar}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Tactile Toggle for Product Demo */}
-                    <button
-                      type="button"
-                      onClick={() => setNewDemo((v) => !v)}
-                      className={cn(
-                        'inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer',
-                        newDemo
-                          ? 'border-[#D95D39] bg-[#D95D39]/12 text-[#1F1C18]'
-                          : 'border-[#DFD7C7] bg-[#FCFBF8] text-[#5F574C] hover:text-[#1F1C18]'
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'h-2 w-2 rounded-full transition-colors',
-                          newDemo ? 'bg-[#D95D39]' : 'bg-[#CEC3AE]'
-                        )}
+                  {/* Row 1: Title + Aspect Ratio */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                    <div className="md:col-span-7">
+                      <label className="mb-1 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                        Project Name
+                      </label>
+                      <input
+                        value={newTitle}
+                        onChange={(e) => setNewTitle(e.target.value)}
+                        placeholder="e.g. Launch Announcement, Feature Reveal, Social Reel"
+                        className="h-10 w-full rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3.5 text-sm text-[#1F1C18] placeholder-[#867C6E] outline-none focus:border-[#D95D39] transition-colors"
                       />
-                      <span>Product Demo</span>
-                    </button>
+                    </div>
+                    <div className="md:col-span-5">
+                      <label className="mb-1 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                        Aspect Ratio
+                      </label>
+                      <div className="grid h-10 grid-cols-3 rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] p-1 font-mono text-xs">
+                        {(
+                          [
+                            { id: '16:9', label: '16:9 Wide' },
+                            { id: '9:16', label: '9:16 Reel' },
+                            { id: '1:1', label: '1:1 Square' }
+                          ] as const
+                        ).map((ar) => (
+                          <button
+                            key={ar.id}
+                            type="button"
+                            onClick={() => setNewAspect(ar.id)}
+                            className={cn(
+                              'relative flex items-center justify-center rounded-lg px-2 transition-colors cursor-pointer',
+                              newAspect === ar.id ? 'font-semibold text-[#1F1C18]' : 'text-[#5F574C]'
+                            )}
+                          >
+                            {newAspect === ar.id && (
+                              <motion.span
+                                layoutId="composer-aspect-pill"
+                                transition={SPRING_SNAPPY}
+                                className="absolute inset-0 rounded-lg bg-[#FCFBF8] shadow-xs"
+                              />
+                            )}
+                            <span className="relative z-10">{ar.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
 
+                  {/* Row 2: Video Brief / Prompt */}
+                  <div>
+                    <label className="mb-1 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                      What type of video do you want?
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={newPrompt}
+                      onChange={(e) => setNewPrompt(e.target.value)}
+                      placeholder="Describe the motion graphics, pacing, headline moments, colors, and how your agent should use any files in your connected local folders..."
+                      className="w-full resize-none rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm text-[#1F1C18] placeholder-[#867C6E] outline-none focus:border-[#D95D39] transition-colors"
+                    />
+                  </div>
+
+                  {/* Row 3: Optional Local Folders + Save MP4 Folder */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#FAF7F2] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          Local Folders (Optional)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setFolderPickerTarget('new-source')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1F1C18] hover:border-[#D95D39] cursor-pointer transition-colors"
+                        >
+                          <FolderPlus className="h-3.5 w-3.5 text-[#D95D39]" />
+                          <span>Connect Folder</span>
+                        </button>
+                      </div>
+                      {newConnectedFolders.length === 0 ? (
+                        <p className="mt-2 text-xs text-[#867C6E]">
+                          Optional — let your agent browse local logos, images, copy, or brand kits.
+                        </p>
+                      ) : (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {newConnectedFolders.map((folder) => (
+                            <span
+                              key={folder}
+                              className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] px-2.5 py-1 font-mono text-[11px] text-[#1F1C18]"
+                            >
+                              <Folder className="h-3 w-3 shrink-0 text-[#D95D39]" />
+                              <span className="truncate max-w-[200px]" title={folder}>
+                                {folder}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewConnectedFolders((prev) => prev.filter((f) => f !== folder))
+                                }
+                                className="text-[#867C6E] hover:text-[#D95D39] cursor-pointer"
+                                aria-label={`Remove ${folder}`}
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-[#DFD7C7] bg-[#FAF7F2] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                          Save Rendered MP4s To
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setFolderPickerTarget('new-output')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1F1C18] hover:border-[#D95D39] cursor-pointer transition-colors"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5 text-[#3D7A6E]" />
+                          <span>Change</span>
+                        </button>
+                      </div>
+                      <p
+                        className="mt-2 truncate font-mono text-xs text-[#1F1C18]"
+                        title={newOutputDir || defaultOutputDir}
+                      >
+                        {newOutputDir || defaultOutputDir}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#867C6E]">
+                        Every rendered MP4 is saved here and tracked in Created Videos.
+                      </p>
+                    </div>
+                  </div>
+
+                  {createError && (
+                    <div className="rounded-xl border border-[#D95D39]/40 bg-[#D95D39]/10 px-3 py-2 text-xs text-[#A93C1E]">
+                      {createError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <span className="font-mono text-[11px] text-[#867C6E]">
+                      Engine: HyperFrames · 100% Local · No Demo Templates
+                    </span>
                     <Button
                       type="submit"
                       variant="accent"
                       size="md"
-                      className="h-10 gap-1.5 px-5 font-semibold"
+                      className="h-10 gap-1.5 px-6 font-semibold"
                     >
                       <Plus className="h-4 w-4" />
-                      <span>New Composition</span>
+                      <span>Create &amp; Open Studio</span>
                     </Button>
                   </div>
                 </form>
 
                 {projects.length === 0 ? (
-                  <div className="mt-8 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CEC3AE] bg-[#F3EFE6]/70 py-20 text-center text-[#5F574C]">
+                  <div className="mt-8 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CEC3AE] bg-[#F3EFE6]/70 py-16 text-center text-[#5F574C]">
                     <FolderOpen className="mb-3 h-8 w-8 text-[#867C6E]" />
                     <p className="font-display text-lg font-semibold text-[#1F1C18]">
-                      No compositions yet
+                      No projects yet
                     </p>
                     <p className="mt-1 text-xs text-[#5F574C]">
-                      Create a composition above or launch from a 2D style preset.
+                      Describe your video above to create your first HyperFrames project.
                     </p>
                   </div>
                 ) : (
@@ -702,17 +864,24 @@ export const App: React.FC = () => {
                       >
                         <div className="relative flex h-32 w-full flex-col justify-between border-b border-[#342E28] bg-[#1A1714] p-4 text-[#FAF7F2]">
                           <div className="flex items-center justify-between font-mono text-[10px] text-[#8E8477]">
-                            <span>{p.mode.toUpperCase()} · HYPERFRAMES</span>
+                            <span>HYPERFRAMES · {(p.connectedFolders?.length ?? 0)} FOLDER{(p.connectedFolders?.length ?? 0) === 1 ? '' : 'S'}</span>
                             <span className="rounded bg-[#2A241F] px-1.5 py-0.5 text-[#DFD7C7]">
                               {p.aspectRatio}
                             </span>
                           </div>
+                          {p.prompt ? (
+                            <p className="line-clamp-2 text-xs leading-relaxed text-[#CFC6B8]">
+                              {p.prompt}
+                            </p>
+                          ) : (
+                            <p className="text-xs italic text-[#8E8477]">Ready for your agent prompt</p>
+                          )}
                           <div className="flex items-end justify-between">
                             <span className="truncate pr-3 font-mono text-xs text-[#D97757]">
                               {p.scenes.length} scene{p.scenes.length === 1 ? '' : 's'} · {p.fps}fps
                             </span>
                             <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#68B8A4]">
-                              <Sparkles className="h-3 w-3" /> Open NLE
+                              <Sparkles className="h-3 w-3" /> Open Studio
                             </span>
                           </div>
                         </div>
@@ -724,7 +893,7 @@ export const App: React.FC = () => {
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[#867C6E]">
                               <Film className="h-3 w-3 text-[#D95D39]" />
-                              <span className="truncate">{p.styleId}</span>
+                              <span className="truncate">{p.outputDir || defaultOutputDir}</span>
                             </div>
                           </div>
                           <ArrowRight className="h-4 w-4 shrink-0 text-[#867C6E] transition-transform group-hover:translate-x-1 group-hover:text-[#D95D39]" />
@@ -748,6 +917,8 @@ export const App: React.FC = () => {
               session={session}
               runtimeStatus={runtimeStatus}
               activity={activity}
+              createdVideos={createdVideos}
+              defaultOutputDir={defaultOutputDir}
               previewKey={previewKey}
               playheadMs={playheadMs}
               isPlaying={isPlaying}
@@ -757,6 +928,8 @@ export const App: React.FC = () => {
               onTogglePlay={() => setIsPlaying((p) => !p)}
               onSendControl={sendControl}
               onOpenConnect={() => setShowConnect(true)}
+              onOpenExport={() => setShowExport(true)}
+              onRefreshVideos={() => void refreshCreatedVideos(activeProject.id)}
               onRefreshProject={(p) => {
                 setActiveProject(p);
                 setPreviewKey((k) => k + 1);
@@ -867,11 +1040,19 @@ export const App: React.FC = () => {
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={SPRING_TRANSITION}
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-lg rounded-2xl border border-[#DFD7C7] bg-[#FAF7F2] p-5 shadow-2xl sm:p-6"
+              data-lenis-prevent
+              className="relative max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#DFD7C7] bg-[#FAF7F2] p-5 shadow-2xl sm:p-6"
             >
               <TopEdgeHighlight />
-              <div className="mb-4 flex items-center justify-between">
-                <h3 className="font-display text-xl font-bold text-[#1F1C18]">Export Composition</h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-xl font-bold text-[#1F1C18]">
+                    Render &amp; Created Videos
+                  </h3>
+                  <p className="text-xs text-[#5F574C]">
+                    HyperFrames renders deterministic video files straight into your local folder.
+                  </p>
+                </div>
                 <Button
                   variant="ghost"
                   size="xs"
@@ -881,6 +1062,28 @@ export const App: React.FC = () => {
                   <X className="h-4 w-4" />
                 </Button>
               </div>
+
+              {/* Local Destination Folder */}
+              <div className="mb-4 rounded-xl border border-[#DFD7C7] bg-[#F3EFE6] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                    Destination Local Folder
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFolderPickerTarget('active-output')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#DFD7C7] bg-[#FCFBF8] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1F1C18] hover:border-[#D95D39] cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-[#3D7A6E]" />
+                    <span>Change Folder</span>
+                  </button>
+                </div>
+                <div className="mt-1.5 truncate font-mono text-xs text-[#1F1C18]">
+                  {activeProject.outputDir || defaultOutputDir}
+                </div>
+              </div>
+
+              {/* Format Selection */}
               <div className="mb-4 flex flex-wrap gap-2">
                 {(['mp4', 'webm', 'mov', 'gif', 'png-sequence'] as ExportFormat[]).map((fmt) => (
                   <Button
@@ -893,25 +1096,149 @@ export const App: React.FC = () => {
                   </Button>
                 ))}
               </div>
+
               <Button
                 variant="accent"
                 size="lg"
+                disabled={activeProject.scenes.length === 0}
                 onClick={() => void triggerExport()}
                 className="w-full font-bold"
               >
-                Start Local Render ({exportFormat.toUpperCase()})
+                {activeProject.scenes.length === 0
+                  ? 'Add scenes with your agent before rendering'
+                  : `Render ${exportFormat.toUpperCase()} to Local Folder`}
               </Button>
+
               {exportStatus && (
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   className="mt-3 rounded-xl border border-[#3A332C] bg-[#211D19] p-3 font-mono text-xs text-[#F3EFE6]"
                 >
-                  {exportStatus}
+                  <div>{exportStatus}</div>
+                  {exportProgress !== null && exportProgress < 100 && (
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#3A332C]">
+                      <div
+                        className="h-full bg-[#D95D39] transition-all duration-300"
+                        style={{ width: `${Math.max(5, exportProgress)}%` }}
+                      />
+                    </div>
+                  )}
                 </motion.div>
               )}
+
+              {/* Accounted Created Videos List */}
+              <div className="mt-5 border-t border-[#DFD7C7] pt-4">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5F574C]">
+                    Created Videos ({createdVideos.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshCreatedVideos(activeProject.id)}
+                    className="font-mono text-[11px] font-medium text-[#D95D39] hover:underline cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+
+                {createdVideos.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#CEC3AE] bg-[#F3EFE6]/60 px-3 py-4 text-center text-xs text-[#867C6E]">
+                    No rendered videos for this project yet. Click Render above to generate your MP4.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {createdVideos.map((v) => (
+                      <div
+                        key={v.jobId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DFD7C7] bg-[#F3EFE6] px-3 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-semibold text-[#1F1C18]">
+                              {v.filename}
+                            </span>
+                            <Badge
+                              tone={
+                                v.status === 'done'
+                                  ? 'emerald'
+                                  : v.status === 'error'
+                                    ? 'red'
+                                    : 'amber'
+                              }
+                              className="text-[9px]"
+                            >
+                              {v.status.toUpperCase()}
+                            </Badge>
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-[#5F574C]" title={v.outputPath}>
+                            {v.outputPath}
+                          </div>
+                          {typeof v.sizeBytes === 'number' && v.sizeBytes > 0 && (
+                            <div className="mt-0.5 font-mono text-[10px] text-[#867C6E]">
+                              {(v.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {v.existsOnDisk ? 'Verified on disk' : 'File moved'}
+                            </div>
+                          )}
+                        </div>
+                        {v.status === 'done' && v.existsOnDisk && (
+                          <a
+                            href={`/api/videos/${v.jobId}/file`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1F1C18] px-2.5 py-1.5 font-mono text-[11px] font-semibold text-[#FAF7F2] hover:bg-[#342E28]"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>Open</span>
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Local Folder Picker Modal */}
+      <AnimatePresence>
+        {folderPickerTarget && (
+          <FolderPickerModal
+            title={
+              folderPickerTarget === 'new-source'
+                ? 'Connect a Local Folder'
+                : 'Choose Folder for Rendered Videos'
+            }
+            subtitle={
+              folderPickerTarget === 'new-source'
+                ? 'Your connected agent can browse files in this folder to create your HyperFrames motion graphics.'
+                : 'Rendered MP4 files will be written straight into this local folder.'
+            }
+            initialPath={
+              folderPickerTarget === 'active-output'
+                ? activeProject?.outputDir || defaultOutputDir
+                : folderPickerTarget === 'new-output'
+                  ? newOutputDir || defaultOutputDir
+                  : undefined
+            }
+            confirmLabel={
+              folderPickerTarget === 'new-source' ? 'Connect Folder' : 'Save Videos Here'
+            }
+            onSelect={(selectedPath) => {
+              if (folderPickerTarget === 'new-source') {
+                setNewConnectedFolders((prev) =>
+                  prev.includes(selectedPath) ? prev : [...prev, selectedPath]
+                );
+              } else if (folderPickerTarget === 'new-output') {
+                setNewOutputDir(selectedPath);
+              } else if (folderPickerTarget === 'active-output') {
+                void updateActiveProjectOutputDir(selectedPath);
+              }
+              setFolderPickerTarget(null);
+            }}
+            onClose={() => setFolderPickerTarget(null)}
+          />
         )}
       </AnimatePresence>
     </div>

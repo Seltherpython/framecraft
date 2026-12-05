@@ -1,24 +1,25 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { DimensionsByAspect, type ExportFormat, type Project } from '../shared/contracts.js';
 import { getStylePreset } from '../styles/index.js';
-
-const execFileAsync = promisify(execFile);
+import { resolvePathInsideConnectedFolders } from '../server/localFolders.js';
 
 /**
- * Compiles a framecraft Project into a self-contained HTML composition document.
- * Used both for zero-compute live browser preview and as the input to the local render engine.
+ * Compiles a Frame Craft Project into a self-contained HyperFrames HTML composition document.
+ * Used both for zero-compute live browser preview and as the deterministic input to the local render engine.
  */
-export function compileCompositionHtml(project: Project, playheadMs?: number): string {
+export function compileCompositionHtml(
+  project: Project,
+  playheadMs?: number,
+  opts?: { assetRewriter?: (html: string) => string }
+): string {
   const dims = DimensionsByAspect[project.aspectRatio];
   const style = getStylePreset(project.styleId);
-  const totalMs = Math.max(
-    project.targetDurationMs,
-    ...project.scenes.map((s) => s.endMs),
-    1000
-  );
+  const totalMs =
+    project.scenes.length > 0
+      ? Math.max(...project.scenes.map((s) => s.endMs), 1000)
+      : Math.max(project.targetDurationMs, 1000);
 
   const scenesMarkup = project.scenes
     .slice()
@@ -36,6 +37,8 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
             `<div class="fc-overlay fc-overlay-${ov.kind}" data-overlay-id="${ov.id}" style="position:absolute;left:${ov.x}px;top:${ov.y}px;">${ov.text ?? ''}</div>`
         )
         .join('');
+      const bodyHtml = opts?.assetRewriter ? opts.assetRewriter(scene.html) : scene.html;
+      const bodyCss = opts?.assetRewriter ? opts.assetRewriter(scene.css) : scene.css;
       return `
         <section
           class="clip fc-scene"
@@ -45,8 +48,8 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
           data-track-index="0"
           style="display:${isVisible ? 'flex' : 'none'};position:absolute;inset:0;width:100%;height:100%;"
         >
-          <style>${scene.css}</style>
-          <div class="fc-scene-inner">${scene.html}</div>
+          <style>${bodyCss}</style>
+          <div class="fc-scene-inner">${bodyHtml}</div>
           ${overlayHtml}
         </section>`;
     })
@@ -139,7 +142,7 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
         el.style.display = (ms >= s && ms < s + d) ? 'flex' : 'none';
       });
     };
-    window.__fcSeek(${playheadMs ?? 0});
+    ${playheadMs != null ? `window.__fcSeek(${playheadMs});` : ''}
     window.addEventListener('message', function(ev) {
       if (ev.data && ev.data.type === 'fc-seek' && typeof ev.data.ms === 'number') {
         window.__fcSeek(ev.data.ms);
@@ -158,14 +161,31 @@ function escapeHtml(text: string): string {
     .replaceAll('"', '&quot;');
 }
 
+function slugifyTitle(title: string): string {
+  const cleaned = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return cleaned || 'framecraft-video';
+}
+
+function formatTimestampForFile(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
 export interface RenderResult {
   outputPath: string;
+  filename: string;
+  sizeBytes: number;
   format: ExportFormat;
 }
 
 /**
- * Writes the composition to disk and invokes the local render engine in-process.
- * Keeps all engine imports isolated to this boundary and restricts page network access.
+ * Writes the HyperFrames composition into a clean temp staging directory, copies any
+ * referenced local connected-folder assets alongside it, and renders deterministically
+ * via @hyperframes/producer straight into the user's local Videos folder (outputDir).
  */
 export async function renderProjectLocal(opts: {
   project: Project;
@@ -173,76 +193,106 @@ export async function renderProjectLocal(opts: {
   format: ExportFormat;
   onProgress?: (pct: number) => void;
 }): Promise<RenderResult> {
+  if (opts.project.scenes.length === 0) {
+    throw new Error('This project has no scenes yet. Ask your connected agent to create scenes before rendering.');
+  }
+
   process.env.PRODUCER_RESTRICT_PAGE_NETWORK = 'true';
-  const compDir = path.join(opts.outputDir, `comp_${opts.project.id}`);
-  fs.mkdirSync(compDir, { recursive: true });
-  const indexPath = path.join(compDir, 'index.html');
-  fs.writeFileSync(indexPath, compileCompositionHtml(opts.project), 'utf8');
+  fs.mkdirSync(opts.outputDir, { recursive: true });
 
-  opts.onProgress?.(10);
+  // Stage composition in a clean temp directory so the user's Videos folder only contains clean outputs
+  const compDir = fs.mkdtempSync(path.join(os.tmpdir(), `framecraft-comp-${opts.project.id}-`));
+  const stagedAssetsDir = path.join(compDir, 'local_assets');
+  const copiedMap = new Map<string, string>();
+  let assetCounter = 0;
 
-  const ext = opts.format === 'png-sequence' ? 'mp4' : opts.format;
-  const mp4Path = path.join(opts.outputDir, `${opts.project.id}_${Date.now()}.mp4`);
-  const finalPath = path.join(
-    opts.outputDir,
-    opts.format === 'png-sequence' ? `${opts.project.id}_${Date.now()}_frames` : `${opts.project.id}_${Date.now()}.${ext}`
-  );
+  const assetRewriter = (raw: string): string => {
+    const folders = opts.project.connectedFolders ?? [];
+    if (folders.length === 0) return raw;
+    return raw.replace(
+      /\/api\/projects\/[^/"'\s)]+\/local-asset\?path=([^"'\s)&]+)/g,
+      (match, encodedPath: string) => {
+        try {
+          const decoded = decodeURIComponent(encodedPath);
+          const canonical = resolvePathInsideConnectedFolders(folders, decoded);
+          if (!canonical || !fs.existsSync(canonical)) return match;
+          let rel = copiedMap.get(canonical);
+          if (!rel) {
+            fs.mkdirSync(stagedAssetsDir, { recursive: true });
+            const safeName = `${++assetCounter}_${path.basename(canonical).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+            fs.copyFileSync(canonical, path.join(stagedAssetsDir, safeName));
+            rel = `./local_assets/${safeName}`;
+            copiedMap.set(canonical, rel);
+          }
+          return rel;
+        } catch {
+          return match;
+        }
+      }
+    );
+  };
 
-  // Use the pinned local render engine in-process via dynamic import at this boundary
-  const producer = (await import('@hyperframes/producer')) as Record<string, unknown>;
-  const createRenderJob = producer.createRenderJob as
-    | ((input: Record<string, unknown>) => Promise<Record<string, unknown>>)
-    | undefined;
-  const executeRenderJob = producer.executeRenderJob as
-    | ((job: Record<string, unknown>, hooks?: Record<string, unknown>) => Promise<void>)
-    | undefined;
+  try {
+    const indexPath = path.join(compDir, 'index.html');
+    fs.writeFileSync(indexPath, compileCompositionHtml(opts.project, undefined, { assetRewriter }), 'utf8');
 
-  if (!createRenderJob || !executeRenderJob) {
-    throw new Error('Local render engine API is unavailable in this installation.');
-  }
+    opts.onProgress?.(8);
 
-  const dims = DimensionsByAspect[opts.project.aspectRatio];
-  const job = await createRenderJob({
-    projectDir: compDir,
-    entryHtml: indexPath,
-    outputPath: mp4Path,
-    width: dims.width,
-    height: dims.height,
-    fps: opts.project.fps,
-    restrictNetwork: true
-  });
+    const aspectSlug = opts.project.aspectRatio.replace(':', 'x');
+    const baseName = `${slugifyTitle(opts.project.title)}_${aspectSlug}_${formatTimestampForFile()}`;
+    const filename = opts.format === 'png-sequence' ? `${baseName}_frames` : `${baseName}.${opts.format}`;
+    const finalPath = path.join(opts.outputDir, filename);
 
-  await executeRenderJob(job, {
-    onProgress: (p: number) => {
-      const scaled = Math.min(85, Math.max(10, Math.round(10 + p * 75)));
-      opts.onProgress?.(scaled);
+    // Invoke @hyperframes/producer's real createRenderJob + executeRenderJob API
+    const producer = (await import('@hyperframes/producer')) as Record<string, unknown>;
+    const createRenderJob = producer.createRenderJob as
+      | ((config: Record<string, unknown>) => Record<string, unknown>)
+      | undefined;
+    const executeRenderJob = producer.executeRenderJob as
+      | ((
+          job: Record<string, unknown>,
+          projectDir: string,
+          outputPath: string,
+          progressSink?: (job: Record<string, unknown>, message: string) => void
+        ) => Promise<void>)
+      | undefined;
+
+    if (!createRenderJob || !executeRenderJob) {
+      throw new Error('HyperFrames producer render API is unavailable in this installation.');
     }
-  });
 
-  if (opts.format === 'mp4') {
+    const job = createRenderJob({
+      fps: opts.project.fps,
+      quality: 'standard',
+      format: opts.format
+    });
+
+    await executeRenderJob(job, compDir, finalPath, (renderJob) => {
+      const rawProgress = typeof renderJob?.progress === 'number' ? renderJob.progress : 0;
+      const normalized = rawProgress <= 1 ? rawProgress * 100 : rawProgress;
+      const clamped = Math.min(98, Math.max(10, Math.round(normalized)));
+      opts.onProgress?.(clamped);
+    });
+
+    if (!fs.existsSync(finalPath)) {
+      throw new Error(`Render completed without creating output at ${finalPath}`);
+    }
+
+    const stat = fs.statSync(finalPath);
+    const sizeBytes = stat.isDirectory() ? 0 : stat.size;
     opts.onProgress?.(100);
-    return { outputPath: mp4Path, format: 'mp4' };
-  }
 
-  // Transcode locally with FFmpeg to WebM / MOV / GIF / PNG sequence
-  if (opts.format === 'png-sequence') {
-    fs.mkdirSync(finalPath, { recursive: true });
-    await execFileAsync('ffmpeg', ['-y', '-i', mp4Path, path.join(finalPath, 'frame_%05d.png')]);
-  } else if (opts.format === 'webm') {
-    await execFileAsync('ffmpeg', ['-y', '-i', mp4Path, '-c:v', 'libvpx-vp9', '-crf', '30', '-b:v', '0', finalPath]);
-  } else if (opts.format === 'mov') {
-    await execFileAsync('ffmpeg', ['-y', '-i', mp4Path, '-c:v', 'prores_ks', '-profile:v', '3', finalPath]);
-  } else if (opts.format === 'gif') {
-    await execFileAsync('ffmpeg', [
-      '-y',
-      '-i',
-      mp4Path,
-      '-vf',
-      'fps=15,scale=720:-1:flags=lanczos',
-      finalPath
-    ]);
+    return {
+      outputPath: finalPath,
+      filename,
+      sizeBytes,
+      format: opts.format
+    };
+  } finally {
+    try {
+      fs.rmSync(compDir, { recursive: true, force: true });
+    } catch {
+      // Non-fatal temp cleanup
+    }
   }
-
-  opts.onProgress?.(100);
-  return { outputPath: finalPath, format: opts.format };
 }

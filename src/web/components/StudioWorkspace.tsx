@@ -6,6 +6,11 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Download,
+  Film,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   GripVertical,
   Layers,
   Palette,
@@ -18,6 +23,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Trash2,
   Undo2,
   Upload,
   X
@@ -44,11 +50,13 @@ import type {
   ActivityEntry,
   AgentSessionInfo,
   AspectRatio,
+  CreatedVideo,
   Project,
   Scene
 } from '../../shared/contracts';
 import type { StylePreset } from '../../styles/index';
 import type { AgentCardState } from './AgentConnectModal';
+import { FolderPickerModal } from './FolderPickerModal';
 import { SPRING_SNAPPY } from './Primitives';
 import { cn } from '../lib/cn';
 
@@ -160,6 +168,8 @@ export function StudioWorkspace({
   session,
   runtimeStatus,
   activity,
+  createdVideos = [],
+  defaultOutputDir = '~/FrameCraft/Videos',
   previewKey,
   playheadMs,
   isPlaying,
@@ -169,6 +179,8 @@ export function StudioWorkspace({
   onTogglePlay,
   onSendControl,
   onOpenConnect,
+  onOpenExport,
+  onRefreshVideos,
   onRefreshProject
 }: {
   project: Project;
@@ -178,6 +190,8 @@ export function StudioWorkspace({
   session: AgentSessionInfo;
   runtimeStatus: AgentRuntimeStatus;
   activity: ActivityEntry[];
+  createdVideos?: CreatedVideo[];
+  defaultOutputDir?: string;
   previewKey: number;
   playheadMs: number;
   isPlaying: boolean;
@@ -187,6 +201,8 @@ export function StudioWorkspace({
   onTogglePlay: () => void;
   onSendControl: (action: 'pause' | 'resume' | 'take_over') => Promise<void>;
   onOpenConnect: () => void;
+  onOpenExport?: () => void;
+  onRefreshVideos?: () => void;
   onRefreshProject: (p: Project) => void;
 }) {
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
@@ -194,7 +210,10 @@ export function StudioWorkspace({
   const [inputText, setInputText] = useState('');
   const [runError, setRunError] = useState<string | null>(null);
   const [showDrawer, setShowDrawer] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [briefDraft, setBriefDraft] = useState(project.prompt ?? '');
+  const [briefSaved, setBriefSaved] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
   const [vuLevel, setVuLevel] = useState<[number, number]>([64, 58]);
@@ -203,6 +222,10 @@ export function StudioWorkspace({
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    setBriefDraft(project.prompt ?? '');
+  }, [project.id, project.prompt]);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -300,20 +323,91 @@ export function StudioWorkspace({
     }
   };
 
-  const handleSeedStarter = async () => {
-    setSeeding(true);
-    try {
-      const res = await fetch(`/api/projects/${project.id}/seed-demo`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.project) {
-          onRefreshProject(data.project);
-          seek(0);
-        }
-      }
-    } finally {
-      setSeeding(false);
+  const handleSaveBrief = async () => {
+    const res = await fetch(`/api/projects/${project.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: briefDraft.trim() })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.project) onRefreshProject(data.project);
+      setBriefSaved(true);
+      setTimeout(() => setBriefSaved(false), 2000);
     }
+  };
+
+  const handleConnectFolder = async (folderPath: string) => {
+    setFolderError(null);
+    const res = await fetch(`/api/projects/${project.id}/folders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: folderPath })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setFolderError(data.error ?? 'Could not connect folder');
+      return;
+    }
+    if (data.project) onRefreshProject(data.project);
+  };
+
+  const handleRemoveFolder = async (folderPath: string) => {
+    setFolderError(null);
+    const res = await fetch(`/api/projects/${project.id}/folders`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: folderPath })
+    });
+    const data = await res.json();
+    if (res.ok && data.project) onRefreshProject(data.project);
+  };
+
+  const triggerAgentPrompt = async (promptText: string) => {
+    setRunError(null);
+    const activeProv =
+      providers.find((p) => p.connected) ?? providers.find((p) => p.installed) ?? providers[0];
+
+    const providerId = connectedCard?.id ?? activeProv?.id;
+    const providerName = session.agentName ?? connectedCard?.name ?? activeProv?.name;
+    const cliCommand = connectedCard?.binaryPath ?? connectedCard?.binaryName ?? activeProv?.cliCommand;
+    const modelName = session.modelName ?? connectedCard?.selectedModel;
+
+    if (!providerId || !cliCommand) {
+      onOpenConnect();
+      setRunError('Connect an AI agent first so it can build your HyperFrames video.');
+      return false;
+    }
+
+    const res = await fetch('/api/agent/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: project.id,
+        prompt: promptText,
+        providerId,
+        providerName,
+        cliCommand,
+        modelName
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Failed to start HyperFrames agent run' }));
+      setRunError(err.error ?? 'Failed to start HyperFrames agent run');
+      return false;
+    }
+    return true;
+  };
+
+  const handleGenerateFromBrief = async () => {
+    const promptText =
+      project.prompt.trim() ||
+      `Create HyperFrames motion graphics for "${project.title}" in ${project.aspectRatio} aspect ratio${
+        (project.connectedFolders?.length ?? 0) > 0
+          ? ', browsing my connected local folders for logos, media, and copy.'
+          : '.'
+      }`;
+    await triggerAgentPrompt(promptText);
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -380,37 +474,8 @@ export function StudioWorkspace({
       return;
     }
 
-    const activeProv =
-      providers.find((p) => p.connected) ?? providers.find((p) => p.installed) ?? providers[0];
-
-    const providerId = connectedCard?.id ?? activeProv?.id;
-    const providerName = session.agentName ?? connectedCard?.name ?? activeProv?.name;
-    const cliCommand = connectedCard?.binaryPath ?? connectedCard?.binaryName ?? activeProv?.cliCommand;
-    const modelName = session.modelName ?? connectedCard?.selectedModel;
-
-    if (!providerId || !cliCommand) {
-      setRunError('Connect an AI agent first (click the agent selector in the top bar).');
-      return;
-    }
-
-    const res = await fetch('/api/agent/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        projectId: project.id,
-        prompt: text,
-        providerId,
-        providerName,
-        cliCommand,
-        modelName
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Failed to start HyperFrames agent run' }));
-      setRunError(err.error ?? 'Failed to start HyperFrames agent run');
-      return;
-    }
-    setInputText('');
+    const ok = await triggerAgentPrompt(text);
+    if (ok) setInputText('');
   };
 
   const filteredActivity = activity.filter((a) => {
@@ -548,7 +613,14 @@ export function StudioWorkspace({
                 <div className="mb-1.5 text-left font-mono text-[10px] text-[#D97757] sm:text-[11px]">
                   #title_01 · spring(350, 30) · hyperframes
                 </div>
-                <div className="relative border border-[#D95D39]/80 px-6 py-4 sm:px-14 sm:py-6">
+                <div
+                  className={cn(
+                    'relative max-w-full border border-[#D95D39]/80',
+                    project.aspectRatio === '9:16'
+                      ? 'px-4 py-3 sm:px-6 sm:py-4'
+                      : 'px-6 py-4 sm:px-12 sm:py-6'
+                  )}
+                >
                   {[
                     '-top-1 -left-1',
                     '-top-1 left-1/2 -translate-x-1/2',
@@ -565,23 +637,50 @@ export function StudioWorkspace({
                     />
                   ))}
 
-                  <div className="font-sans text-xl font-bold tracking-[0.22em] text-[#FAF7F2] sm:text-4xl lg:text-5xl">
+                  <div
+                    className={cn(
+                      'break-words font-sans font-bold text-[#FAF7F2]',
+                      project.aspectRatio === '9:16'
+                        ? 'text-lg tracking-[0.14em] sm:text-2xl'
+                        : 'text-xl tracking-[0.2em] sm:text-4xl lg:text-5xl'
+                    )}
+                  >
                     {project.title.slice(0, 14).toUpperCase()}
                   </div>
                 </div>
               </motion.div>
 
-              <div className="relative z-20 mt-6 flex flex-wrap items-center justify-center gap-2 sm:mt-7 sm:gap-2.5">
+              {project.prompt && (
+                <p className="relative z-20 mt-4 max-w-md line-clamp-2 text-xs leading-relaxed text-[#CFC6B8]">
+                  “{project.prompt}”
+                </p>
+              )}
+
+              <div className="relative z-20 mt-5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
                 <motion.button
                   whileHover={{ y: -1 }}
                   whileTap={{ scale: 0.96 }}
                   type="button"
-                  disabled={seeding}
-                  onClick={() => void handleSeedStarter()}
+                  disabled={isRunning}
+                  onClick={() => void handleGenerateFromBrief()}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#D95D39] px-3.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#C24D2B] transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {seeding ? 'Loading HyperFrames...' : 'Load 3-Scene HyperFrames Starter'}
+                  {isRunning ? 'Agent Generating...' : 'Generate Video with Agent'}
+                </motion.button>
+                <motion.button
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                  type="button"
+                  onClick={() => setShowFolderPicker(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3.5 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-[#68B8A4]" />
+                  <span>
+                    {(project.connectedFolders?.length ?? 0) > 0
+                      ? `${project.connectedFolders?.length} Folder${project.connectedFolders?.length === 1 ? '' : 's'} Connected`
+                      : 'Connect Local Folder'}
+                  </span>
                 </motion.button>
                 <motion.button
                   whileHover={{ y: -1 }}
@@ -591,7 +690,7 @@ export function StudioWorkspace({
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A332C] bg-[#241F1B] px-3.5 text-xs font-medium text-[#E7DFD3] hover:border-[#554B40] transition-colors cursor-pointer"
                 >
                   <Plug className="h-3.5 w-3.5 text-[#D95D39]" />
-                  Connect Agent
+                  {session.connected ? 'Agent Ready' : 'Connect Agent'}
                 </motion.button>
               </div>
             </div>
@@ -1184,8 +1283,13 @@ export function StudioWorkspace({
                   : 'border-[#342E28] bg-[#28231E] text-[#BEB4A6] hover:text-[#FAF7F2]'
               )}
             >
-              <Layers className="h-3 w-3 text-[#D95D39]" />
-              <span className="hidden sm:inline">Styles &amp; Media</span>
+              <FolderOpen className="h-3 w-3 text-[#D95D39]" />
+              <span className="hidden sm:inline">Folders &amp; Videos</span>
+              {(project.connectedFolders?.length ?? 0) > 0 && (
+                <span className="rounded bg-[#342E28] px-1 text-[10px] text-[#68B8A4]">
+                  {project.connectedFolders?.length}
+                </span>
+              )}
             </button>
 
             <div className="hidden items-center gap-2.5 pl-1 lg:flex">
@@ -1236,7 +1340,7 @@ export function StudioWorkspace({
 
         {/* Workspace Content */}
         <div className="relative min-h-0 flex-1">
-          {/* Collapsible Floating Drawer for Media Uploads & 2D Style Presets */}
+          {/* Collapsible Floating Drawer for Local Folders, Video Brief, Created Videos & Styles */}
           <AnimatePresence>
             {showDrawer && (
               <motion.aside
@@ -1245,11 +1349,11 @@ export function StudioWorkspace({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -16 }}
                 transition={SPRING_SNAPPY}
-                className="absolute top-3 bottom-3 left-3 z-30 flex w-64 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#3A332C] bg-[#211D19]/96 shadow-2xl backdrop-blur-md"
+                className="absolute top-3 bottom-3 left-3 z-30 flex w-80 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#3A332C] bg-[#211D19]/96 shadow-2xl backdrop-blur-md"
               >
                 <div className="flex items-center justify-between border-b border-[#2E2823] px-3.5 py-2.5">
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#A69C8E]">
-                    HyperFrames Assets &amp; Styles
+                    Folders, Brief &amp; Videos
                   </span>
                   <button
                     type="button"
@@ -1261,11 +1365,139 @@ export function StudioWorkspace({
                 </div>
 
                 <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
+                  {/* Video Brief */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
+                      <span>Video Brief</span>
+                      {briefSaved && <span className="text-[#68B8A4]">Saved</span>}
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={briefDraft}
+                      onChange={(e) => setBriefDraft(e.target.value)}
+                      placeholder="Describe the motion graphics you want..."
+                      className="w-full resize-none rounded-lg border border-[#352F29] bg-[#181512] px-2.5 py-2 text-xs text-[#FAF7F2] placeholder-[#756C61] outline-none focus:border-[#D95D39]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveBrief()}
+                      className="mt-1.5 w-full rounded-lg border border-[#3A332C] bg-[#28231E] py-1.5 font-mono text-[11px] font-medium text-[#E7DFD3] hover:border-[#D95D39] hover:text-[#FAF7F2] cursor-pointer"
+                    >
+                      Save Video Brief
+                    </button>
+                  </div>
+
+                  {/* Connected Local Folders */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
+                      <span>Connected Local Folders ({project.connectedFolders?.length ?? 0})</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowFolderPicker(true)}
+                        className="inline-flex items-center gap-1 text-[#D97757] hover:text-[#FAF7F2] cursor-pointer"
+                      >
+                        <FolderPlus className="h-3 w-3" /> Add
+                      </button>
+                    </div>
+                    {folderError && (
+                      <p className="mb-1.5 text-[11px] text-[#E07A5F]">{folderError}</p>
+                    )}
+                    {(project.connectedFolders ?? []).length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowFolderPicker(true)}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#463E36] bg-[#181512] px-3 py-2.5 text-xs text-[#C6BCB0] hover:border-[#D95D39] hover:text-[#FAF7F2] cursor-pointer transition-colors"
+                      >
+                        <FolderPlus className="h-3.5 w-3.5 text-[#68B8A4]" />
+                        <span>Connect Local Folder</span>
+                      </button>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {(project.connectedFolders ?? []).map((folder) => (
+                          <div
+                            key={folder}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#302A24] bg-[#181512] px-2.5 py-2 text-xs text-[#DFD7C7]"
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <Folder className="h-3.5 w-3.5 shrink-0 text-[#68B8A4]" />
+                              <span className="truncate font-mono text-[11px]" title={folder}>
+                                {folder}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveFolder(folder)}
+                              className="shrink-0 text-[#867C6E] hover:text-[#E07A5F] cursor-pointer"
+                              title="Disconnect folder"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Created Videos & Output Folder */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
+                      <span>Created Videos ({createdVideos.length})</span>
+                      {onOpenExport && (
+                        <button
+                          type="button"
+                          onClick={onOpenExport}
+                          className="inline-flex items-center gap-1 text-[#68B8A4] hover:text-[#FAF7F2] cursor-pointer"
+                        >
+                          <Film className="h-3 w-3" /> Render MP4
+                        </button>
+                      )}
+                    </div>
+                    <div className="mb-2 truncate rounded-lg border border-[#302A24] bg-[#181512] px-2.5 py-1.5 font-mono text-[10px] text-[#A69C8E]" title={project.outputDir || defaultOutputDir}>
+                      Output: {project.outputDir || defaultOutputDir}
+                    </div>
+                    {createdVideos.length === 0 ? (
+                      <p className="text-[11px] text-[#7E7468]">
+                        No rendered MP4s yet. Render when your scenes are ready.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {createdVideos.slice(0, 5).map((v) => (
+                          <div
+                            key={v.jobId}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#302A24] bg-[#1A1714] px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-[#FAF7F2]">{v.filename}</div>
+                              <div className="truncate font-mono text-[10px] text-[#8E8477]">
+                                {v.status}
+                                {typeof v.sizeBytes === 'number' && v.sizeBytes > 0
+                                  ? ` · ${(v.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                                  : ''}
+                              </div>
+                            </div>
+                            {v.status === 'done' && v.existsOnDisk && (
+                              <a
+                                href={`/api/videos/${v.jobId}/file`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="shrink-0 rounded bg-[#2F2A24] p-1 text-[#68B8A4] hover:text-[#FAF7F2]"
+                                title="Open MP4"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Direct Clip Upload */}
                   <div>
                     <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
-                      Source Footage / Audio
+                      Direct File Upload
                     </div>
-                    <label className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#463E36] bg-[#181512] px-3 py-2.5 text-xs text-[#C6BCB0] hover:border-[#D95D39] hover:text-[#FAF7F2] cursor-pointer transition-colors">
+                    <label className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#463E36] bg-[#181512] px-3 py-2 text-xs text-[#C6BCB0] hover:border-[#D95D39] hover:text-[#FAF7F2] cursor-pointer transition-colors">
                       <Upload className="h-3.5 w-3.5 text-[#D95D39]" />
                       <span>Upload Clip / Audio</span>
                       <input
@@ -1282,6 +1514,7 @@ export function StudioWorkspace({
                     )}
                   </div>
 
+                  {/* 2D Style Presets */}
                   <div>
                     <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
                       <Palette className="h-3 w-3 text-[#D95D39]" /> 2D Style Presets
@@ -1310,6 +1543,21 @@ export function StudioWorkspace({
                   </div>
                 </div>
               </motion.aside>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showFolderPicker && (
+              <FolderPickerModal
+                title="Connect Local Folder to Project"
+                subtitle="Your connected agent can inspect files inside this folder when building your HyperFrames motion graphics."
+                confirmLabel="Connect Folder"
+                onSelect={(selected) => {
+                  setShowFolderPicker(false);
+                  void handleConnectFolder(selected);
+                }}
+                onClose={() => setShowFolderPicker(false)}
+              />
             )}
           </AnimatePresence>
 

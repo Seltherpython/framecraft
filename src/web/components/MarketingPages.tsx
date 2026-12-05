@@ -921,9 +921,9 @@ export function InfoPage({ onNavigate }: { onNavigate: (page: PageRoute) => void
     },
     {
       num: '03',
-      eyebrow: 'Create & Edit Modes',
-      title: 'Motion Graphics or Real Footage Editing',
-      body: 'Create mode starts from a blank HyperFrames stage or optional assets. Edit mode and Product Demos bind real source footage clips onto V1 so your agent cuts real media.'
+      eyebrow: 'Local Folders & Delivery',
+      title: 'Browse Local Assets & Save MP4s Locally',
+      body: 'Connect any local folders to a project so your coding agent can inspect your real logos, images, copy, and footage via MCP. When ready, HyperFrames renders crisp MP4 videos straight into your chosen local Videos folder and accounts for every created video.'
     },
     {
       num: '04',

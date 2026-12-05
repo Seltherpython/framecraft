@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { DimensionsByAspect } from '../shared/contracts.js';
 import type { CommandBus } from './commandBus.js';
-import { getDataDir } from './config.js';
+import { getDataDir, getDefaultVideosDir } from './config.js';
 import type { FramecraftDb } from './db.js';
+import { summarizeConnectedFolders } from './localFolders.js';
 import { generateSkillMarkdown } from './mcp.js';
 import {
   wireAgentMcpConfig,
@@ -145,16 +147,38 @@ export class HeadlessAgentRuntime {
     const notes = this.bus.consumePendingNotes(opts.projectId);
     const notesBlock =
       notes.length > 0
-        ? `\nPending user notes:\n${notes.map((n) => `- ${n.text}`).join('\n')}`
+        ? `Pending user notes:\n${notes.map((n) => `- ${n.text}`).join('\n')}`
         : '';
 
+    const dims = DimensionsByAspect[project.aspectRatio];
+    const connectedFolders = project.connectedFolders ?? [];
+    const folderSummaries = summarizeConnectedFolders(project.id, connectedFolders, 15);
+    const foldersBlock =
+      connectedFolders.length > 0
+        ? [
+            `Connected local folders (${connectedFolders.length}):`,
+            ...folderSummaries.map((s) => {
+              const items = s.sampleEntries
+                .map((e) => `${e.name} [${e.kind}]${e.assetUrl ? ` (${e.assetUrl})` : ''}`)
+                .join(', ');
+              return `- ${s.folder} (${s.entryCount} items): ${items || '(empty)'}`;
+            }),
+            `Browse these folders with browse_connected_folder and read_local_file if you need logos, images, copy, or assets for the motion graphics.`
+          ].join('\n')
+        : 'Connected local folders: none.';
+
+    const outputDir = project.outputDir || getDefaultVideosDir();
+
     const fullPrompt = [
-      `You are connected to framecraft (local HyperFrames MCP studio at http://127.0.0.1:${this.port}/mcp).`,
-      `Engine: HyperFrames (@hyperframes/core + @hyperframes/engine + @hyperframes/producer) — all scene authoring, motion presets, transitions, and exports must be HyperFrames-compatible deterministic HTML/CSS/SVG.`,
-      `Active project: "${project.title}" (id: ${project.id}, mode: ${project.mode}, aspect: ${project.aspectRatio}, style: ${project.styleId}, fps: ${project.fps}, scenes: ${project.scenes.length}).`,
+      `You are connected to Frame Craft (local HyperFrames MCP studio at http://127.0.0.1:${this.port}/mcp).`,
+      `Engine: HyperFrames (@hyperframes/core + @hyperframes/engine + @hyperframes/producer) — author all motion graphics as deterministic HyperFrames HTML/CSS/SVG tailored to ${project.aspectRatio} (${dims.width}x${dims.height} at ${project.fps}fps).`,
+      `Active project: "${project.title}" (id: ${project.id}, aspect: ${project.aspectRatio} [${dims.width}x${dims.height}], style: ${project.styleId}, fps: ${project.fps}, scenes: ${project.scenes.length}).`,
+      project.prompt ? `Project video brief: ${project.prompt}` : '',
+      foldersBlock,
+      `Local output folder for rendered MP4 videos: ${outputDir}`,
       notesBlock,
       `User instruction: ${opts.prompt}`,
-      `Use the framecraft MCP tools (especially upsert_scenes with thought and stream_activity for diffs) to update the HyperFrames composition live on the NLE timeline, and print concise reasoning.`
+      `Use Frame Craft MCP tools (list_connected_folders, browse_connected_folder, read_local_file, upsert_scenes with thought, and export_video when asked to render MP4) to build the HyperFrames motion graphics live.`
     ]
       .filter(Boolean)
       .join('\n');

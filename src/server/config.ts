@@ -10,8 +10,9 @@ const AppConfigSchema = z.object({
   localToken: z.string().min(16),
   tourCompleted: z.boolean().default(false),
   recentProjectIds: z.array(z.string()).default([]),
-  defaultStyleId: z.string().default('editorial-dark'),
-  defaultAspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9')
+  defaultStyleId: z.string().default('warm-porcelain-espresso'),
+  defaultAspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
+  defaultOutputDir: z.string().optional()
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -37,6 +38,17 @@ export function getExportsDir(projectId: string): string {
   const dir = path.join(getDataDir(), 'projects', projectId, 'exports');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+/**
+ * Dedicated user-facing local folder for rendered MP4 videos.
+ * Defaults to ~/FrameCraft/Videos (or FRAMECRAFT_VIDEOS_DIR if set).
+ */
+export function getDefaultVideosDir(customDir?: string): string {
+  const raw = customDir?.trim() || process.env.FRAMECRAFT_VIDEOS_DIR || path.join(os.homedir(), 'FrameCraft', 'Videos');
+  const resolved = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : path.resolve(raw);
+  fs.mkdirSync(resolved, { recursive: true });
+  return resolved;
 }
 
 export function loadConfig(): AppConfig {

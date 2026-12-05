@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   AspectRatioSchema,
+  DimensionsByAspect,
   EffortHintSchema,
   ExportFormatSchema,
   ProjectModeSchema,
@@ -10,10 +11,17 @@ import {
   type Project
 } from '../shared/contracts.js';
 import { STYLE_PRESETS } from '../styles/index.js';
-import { getExportsDir, getMediaDir } from './config.js';
+import { getDefaultVideosDir, getMediaDir } from './config.js';
 import { runChecklist } from './checklist.js';
 import type { CommandBus } from './commandBus.js';
 import type { FramecraftDb } from './db.js';
+import {
+  browseConnectedFolder,
+  ensureOutputDirectory,
+  readLocalFileInConnectedFolders,
+  summarizeConnectedFolders,
+  validateExistingDirectory
+} from './localFolders.js';
 import { renderProjectLocal } from '../engine/index.js';
 
 export interface McpToolDef {
@@ -58,7 +66,7 @@ export const MCP_TOOLS: McpToolDef[] = [
   },
   {
     name: 'create_video',
-    description: 'Create a new 2D video project (create or edit mode). Returns compact project id and state.',
+    description: 'Create a new 2D HyperFrames video project with a user video prompt, desired aspect ratio, optional connected local folders, and output videos folder.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -69,10 +77,46 @@ export const MCP_TOOLS: McpToolDef[] = [
         styleId: { type: 'string' },
         targetDurationMs: { type: 'number' },
         effortHint: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
-        isProductDemo: { type: 'boolean' },
+        connectedFolders: { type: 'array', items: { type: 'string' } },
+        outputDir: { type: 'string' },
         thought: { type: 'string' }
       },
       required: ['title']
+    }
+  },
+  {
+    name: 'list_connected_folders',
+    description: 'List all local folders connected to a project along with a summary of files inside each folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' }
+      },
+      required: ['projectId']
+    }
+  },
+  {
+    name: 'browse_connected_folder',
+    description: 'Browse files and subdirectories inside one of the project\'s connected local folders.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        folderPath: { type: 'string' }
+      },
+      required: ['projectId']
+    }
+  },
+  {
+    name: 'read_local_file',
+    description: 'Read a text/JSON/SVG/Markdown file or get metadata + local preview assetUrl for an image/video/audio file inside a connected local folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        filePath: { type: 'string' }
+      },
+      required: ['projectId', 'filePath']
     }
   },
   {
@@ -194,15 +238,14 @@ export function generateSkillMarkdown(port: number): string {
 
 You are connected to **framecraft**, a local-first, zero-key 2D video studio powered by **HyperFrames** (\`@hyperframes/core\`, \`@hyperframes/engine\`, \`@hyperframes/producer\`), running on \`http://127.0.0.1:${port}\`.
 
-## HyperFrames Composition Architecture (Mandatory)
-Every video edit, title, motion graphic, transition, caption, and export in framecraft runs on **HyperFrames**:
-1. **HyperFrames-native scenes:** Author every scene's HTML/CSS/SVG for deterministic HyperFrames playback (\`data-start\`, \`data-duration\`, explicit frame-driven easing such as \`spring(350, 30)\`, zero non-deterministic \`Math.random()\` or wall-clock \`Date.now()\` animations).
-2. **Batch edits:** Use \`upsert_scenes\` to write all HyperFrames scenes in a single MCP call (saving quota while updating the 60fps browser stage and multi-track NLE timeline live).
-3. **Dual-UI visibility:** Always pass \`thought\` on mutation calls or call \`stream_activity\` so the user sees your reasoning, scene diffs, and HyperFrames HTML/CSS live in the Agent Stream while you print concise updates in your chat output.
-4. **Check \`pendingNotes\`:** Every tool response automatically includes any new time-stamped user notes from the NLE timeline. Honor them immediately without polling.
-5. **Zero-compute 60fps preview → HyperFrames render:** The Studio renders your HyperFrames composition live at 60fps in the cinema stage. Call \`export_video\` to render deterministic MP4, WebM, MOV, GIF, or PNG sequences through HyperFrames locally.
-6. **Voiceover & Audio:** Attach real audio via \`add_voiceover\` when your agent supports TTS; otherwise generate clean captions and state plainly that TTS is unavailable.
-7. **Quota/provider errors:** If your model hits a quota limit, call \`report_error\` with reset info so the UI surfaces it honestly.
+## HyperFrames Workflow (Mandatory)
+Every video edit, title, motion graphic, transition, caption, and export in Frame Craft runs on **HyperFrames**:
+1. **Inspect connected local folders first:** Call \`list_connected_folders\` (and \`browse_connected_folder\` / \`read_local_file\` as needed) whenever the project has connected local folders so you incorporate the user's real brand assets, logos, copy, screenshots, or media via their returned \`assetUrl\`.
+2. **Honor prompt & aspect ratio:** Read \`project.prompt\` and author HyperFrames HTML/CSS/SVG tailored to the exact \`aspectRatio\` (\`16:9\` 1920×1080, \`9:16\` 1080×1920, or \`1:1\` 1080×1080) with deterministic frame-driven motion (\`data-start\`, \`data-duration\`, explicit easing like \`spring(350, 30)\`, zero \`Math.random()\` or wall-clock timers).
+3. **Batch edits:** Use \`upsert_scenes\` to write all HyperFrames scenes in a single MCP call (saving quota while updating the 60fps browser stage and multi-track NLE timeline live).
+4. **Dual-UI visibility:** Pass \`thought\` on mutation calls or call \`stream_activity\` so the user watches your reasoning and HyperFrames diffs live in the Studio.
+5. **Check \`pendingNotes\`:** Every tool response includes any new time-stamped user notes from the timeline. Honor them immediately without polling.
+6. **Render MP4 to the user's local Videos folder:** Call \`export_video\` when the composition is ready. Frame Craft renders a deterministic MP4 straight into \`project.outputDir\` (default \`~/FrameCraft/Videos\`).
 
 ## Available MCP Tools
 ${toolLines}
@@ -320,6 +363,15 @@ export class McpHandler {
         const mode = ProjectModeSchema.catch('create').parse(args.mode);
         const aspectRatio = AspectRatioSchema.catch('16:9').parse(args.aspectRatio);
         const effortHint = EffortHintSchema.catch('medium').parse(args.effortHint);
+        const rawFolders = Array.isArray(args.connectedFolders)
+          ? args.connectedFolders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+          : [];
+        const connectedFolders = Array.from(new Set(rawFolders.map((f) => validateExistingDirectory(f))));
+        const outputDir =
+          typeof args.outputDir === 'string' && args.outputDir.trim()
+            ? ensureOutputDirectory(args.outputDir)
+            : getDefaultVideosDir();
+
         this.bus.emitCursor(agentId, 'new-project', `Creating "${String(args.title)}"`);
         const project = this.bus.mutateProject({
           projectId: id,
@@ -337,15 +389,73 @@ export class McpHandler {
             fps: 30,
             targetDurationMs: typeof args.targetDurationMs === 'number' ? Math.min(95000, Math.max(1000, args.targetDurationMs)) : 15000,
             exportFormat: 'mp4',
-            styleId: typeof args.styleId === 'string' ? args.styleId : 'editorial-dark',
+            styleId: typeof args.styleId === 'string' ? args.styleId : 'warm-porcelain-espresso',
             effortHint,
-            isProductDemo: Boolean(args.isProductDemo),
+            connectedFolders,
+            outputDir,
             scenes: [],
             createdAt: now,
             updatedAt: now
           })
         });
-        return withNotes({ ok: true, projectId: project.id, title: project.title, aspectRatio: project.aspectRatio }, project.id);
+        return withNotes(
+          {
+            ok: true,
+            projectId: project.id,
+            title: project.title,
+            aspectRatio: project.aspectRatio,
+            dimensions: DimensionsByAspect[project.aspectRatio],
+            connectedFolders: project.connectedFolders,
+            outputDir: project.outputDir
+          },
+          project.id
+        );
+      }
+
+      case 'list_connected_folders': {
+        if (!projectId) throw new Error('projectId is required');
+        const project = this.db.getProject(projectId);
+        if (!project) throw new Error(`Project not found: ${projectId}`);
+        const folders = project.connectedFolders ?? [];
+        this.bus.emitCursor(agentId, 'local-folders', `Inspecting ${folders.length} local folder(s)`);
+        return withNotes({
+          ok: true,
+          projectId,
+          connectedFolders: folders,
+          summaries: summarizeConnectedFolders(projectId, folders)
+        });
+      }
+
+      case 'browse_connected_folder': {
+        if (!projectId) throw new Error('projectId is required');
+        const project = this.db.getProject(projectId);
+        if (!project) throw new Error(`Project not found: ${projectId}`);
+        const folderPath = typeof args.folderPath === 'string' ? args.folderPath : undefined;
+        const result = browseConnectedFolder(project.connectedFolders ?? [], folderPath);
+        this.bus.emitCursor(agentId, 'local-folders', `Browsing ${path.basename(result.folder)}`);
+        return withNotes({
+          ok: true,
+          projectId,
+          ...result,
+          entries: result.entries.map((e) => ({
+            ...e,
+            assetUrl:
+              e.kind !== 'directory'
+                ? `/api/projects/${encodeURIComponent(projectId)}/local-asset?path=${encodeURIComponent(e.path)}`
+                : undefined
+          }))
+        });
+      }
+
+      case 'read_local_file': {
+        if (!projectId) throw new Error('projectId is required');
+        const project = this.db.getProject(projectId);
+        if (!project) throw new Error(`Project not found: ${projectId}`);
+        const filePath = typeof args.filePath === 'string' ? args.filePath : '';
+        if (!filePath.trim()) throw new Error('filePath is required');
+        const fileInfo = readLocalFileInConnectedFolders(projectId, project.connectedFolders ?? [], filePath);
+        this.bus.emitCursor(agentId, 'local-folders', `Reading ${fileInfo.name}`);
+        return withNotes({ ok: true, projectId, file: fileInfo });
       }
 
       case 'upsert_scenes': {
@@ -456,15 +566,31 @@ export class McpHandler {
       case 'get_ui_state': {
         if (projectId) {
           const project = this.db.getProject(projectId);
+          const outputDir = project?.outputDir || getDefaultVideosDir();
           return withNotes({
             project,
+            dimensions: project ? DimensionsByAspect[project.aspectRatio] : undefined,
+            folderSummaries: project
+              ? summarizeConnectedFolders(project.id, project.connectedFolders ?? [])
+              : [],
+            outputDir,
+            createdVideos: project ? this.db.listJobs(project.id) : [],
             styles: STYLE_PRESETS.map((s) => ({ id: s.id, name: s.name })),
             session: this.bus.getAgentSession(),
             viewerConnected: this.bus.getViewerCount() > 0
           });
         }
         return {
-          projects: this.db.listProjects().map((p) => ({ id: p.id, title: p.title, mode: p.mode, sceneCount: p.scenes.length })),
+          projects: this.db.listProjects().map((p) => ({
+            id: p.id,
+            title: p.title,
+            prompt: p.prompt,
+            aspectRatio: p.aspectRatio,
+            connectedFolders: p.connectedFolders ?? [],
+            outputDir: p.outputDir || getDefaultVideosDir(),
+            sceneCount: p.scenes.length
+          })),
+          defaultOutputDir: getDefaultVideosDir(),
           styles: STYLE_PRESETS.map((s) => ({ id: s.id, name: s.name })),
           session: this.bus.getAgentSession(),
           viewerConnected: this.bus.getViewerCount() > 0
@@ -481,37 +607,42 @@ export class McpHandler {
         const project = this.db.getProject(projectId);
         if (!project) throw new Error(`Project not found: ${projectId}`);
         const format = args.format ? ExportFormatSchema.parse(args.format) : project.exportFormat;
+        const outputDir = ensureOutputDirectory(project.outputDir || getDefaultVideosDir());
         const jobId = `job_${crypto.randomUUID().slice(0, 8)}`;
         const now = new Date().toISOString();
         this.db.saveJob({ id: jobId, projectId, kind: 'render', format, status: 'running', progress: 5, createdAt: now, updatedAt: now });
-        this.bus.emit({ actor: 'agent', agentId, action: 'job_update', payload: { jobId, status: 'running', progress: 5 } });
+        this.bus.emit({ actor: 'agent', agentId, action: 'job_update', payload: { jobId, projectId, status: 'running', progress: 5, outputDir } });
 
         void renderProjectLocal({
-          project,
-          outputDir: getExportsDir(projectId),
+          project: { ...project, outputDir },
+          outputDir,
           format,
           onProgress: (progress) => {
             const cur = this.db.getJob(jobId);
             if (!cur) return;
             this.db.saveJob({ ...cur, progress, updatedAt: new Date().toISOString() });
-            this.bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'running', progress } });
+            this.bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, projectId, status: 'running', progress, outputDir } });
           }
         })
           .then((res) => {
             const cur = this.db.getJob(jobId);
             if (!cur) return;
             this.db.saveJob({ ...cur, status: 'done', progress: 100, outputPath: res.outputPath, updatedAt: new Date().toISOString() });
-            this.bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'done', progress: 100, outputPath: res.outputPath } });
+            this.bus.emit({
+              actor: 'system',
+              action: 'job_update',
+              payload: { jobId, projectId, status: 'done', progress: 100, outputPath: res.outputPath, filename: res.filename, sizeBytes: res.sizeBytes, outputDir }
+            });
           })
           .catch((err) => {
             const cur = this.db.getJob(jobId);
             if (!cur) return;
             const msg = err instanceof Error ? err.message : String(err);
             this.db.saveJob({ ...cur, status: 'error', error: msg, updatedAt: new Date().toISOString() });
-            this.bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'error', error: msg } });
+            this.bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, projectId, status: 'error', error: msg } });
           });
 
-        return withNotes({ ok: true, jobId, status: 'running', format });
+        return withNotes({ ok: true, jobId, status: 'running', format, outputDir });
       }
 
       case 'get_setup_checklist': {

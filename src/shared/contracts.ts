@@ -85,15 +85,32 @@ export const ProjectSchema = z.object({
   fps: z.number().int().min(12).max(60).default(30),
   targetDurationMs: z.number().int().min(1000).max(95000).default(15000),
   exportFormat: ExportFormatSchema.default('mp4'),
-  styleId: z.string().default('editorial-dark'),
+  styleId: z.string().default('warm-porcelain-espresso'),
   customStyleJson: z.string().optional(),
   effortHint: EffortHintSchema.default('medium'),
-  isProductDemo: z.boolean().default(false),
+  connectedFolders: z.array(z.string()).default([]),
+  outputDir: z.string().optional(),
   scenes: z.array(SceneSchema).default([]),
   createdAt: z.string(),
   updatedAt: z.string()
 });
 export type Project = z.infer<typeof ProjectSchema>;
+
+export const CreatedVideoSchema = z.object({
+  jobId: z.string().min(1),
+  projectId: z.string().min(1),
+  filename: z.string(),
+  outputPath: z.string(),
+  outputDir: z.string(),
+  format: ExportFormatSchema.default('mp4'),
+  sizeBytes: z.number().nonnegative().default(0),
+  existsOnDisk: z.boolean().default(true),
+  status: z.enum(['queued', 'running', 'done', 'error']),
+  progress: z.number().min(0).max(100).default(0),
+  error: z.string().optional(),
+  createdAt: z.string()
+});
+export type CreatedVideo = z.infer<typeof CreatedVideoSchema>;
 
 export const UserNoteSchema = z.object({
   id: z.string().min(1),

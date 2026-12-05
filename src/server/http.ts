@@ -4,12 +4,27 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileCompositionHtml, renderProjectLocal } from '../engine/index.js';
-import { AspectRatioSchema, ExportFormatSchema, ProjectModeSchema, type Project } from '../shared/contracts.js';
+import {
+  AspectRatioSchema,
+  ExportFormatSchema,
+  ProjectModeSchema,
+  type CreatedVideo,
+  type Job,
+  type Project
+} from '../shared/contracts.js';
 import { STYLE_PRESETS } from '../styles/index.js';
 import { runChecklist } from './checklist.js';
 import type { CommandBus } from './commandBus.js';
-import { getExportsDir, getMediaDir, getPublicConfig, type AppConfig } from './config.js';
+import { getDefaultVideosDir, getMediaDir, getPublicConfig, type AppConfig } from './config.js';
 import type { FramecraftDb } from './db.js';
+import {
+  browseFilesystemDirectory,
+  ensureOutputDirectory,
+  getMimeTypeForFile,
+  resolvePathInsideConnectedFolders,
+  summarizeConnectedFolders,
+  validateExistingDirectory
+} from './localFolders.js';
 import { generateSkillMarkdown, McpHandler } from './mcp.js';
 import { detectLocalProviders } from './providers.js';
 import { HeadlessAgentRuntime } from './agentRuntime.js';
@@ -38,6 +53,34 @@ async function readBody(req: http.IncomingMessage): Promise<Buffer> {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks);
+}
+
+function jobToCreatedVideo(job: Job, fallbackOutputDir: string): CreatedVideo {
+  const outputPath = job.outputPath ?? '';
+  const existsOnDisk = Boolean(outputPath && fs.existsSync(outputPath));
+  let sizeBytes = 0;
+  if (existsOnDisk) {
+    try {
+      const st = fs.statSync(outputPath);
+      sizeBytes = st.isFile() ? st.size : 0;
+    } catch {
+      sizeBytes = 0;
+    }
+  }
+  return {
+    jobId: job.id,
+    projectId: job.projectId,
+    filename: outputPath ? path.basename(outputPath) : `${job.id}.${job.format}`,
+    outputPath,
+    outputDir: outputPath ? path.dirname(outputPath) : fallbackOutputDir,
+    format: job.format,
+    sizeBytes,
+    existsOnDisk,
+    status: job.status,
+    progress: job.progress,
+    error: job.error,
+    createdAt: job.createdAt
+  };
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
@@ -130,8 +173,10 @@ export function createFramecraftServer(opts: {
       try {
         if (method === 'GET' && pathname === '/api/bootstrap') {
           const session = bus.getAgentSession();
+          const defaultOutputDir = getDefaultVideosDir(config.defaultOutputDir);
           sendJson(res, 200, {
             config: getPublicConfig(config),
+            defaultOutputDir,
             projects: db.listProjects(),
             styles: STYLE_PRESETS,
             session,
@@ -141,6 +186,14 @@ export function createFramecraftServer(opts: {
             activity: db.listActivity(undefined, 80),
             mcpUrl: `http://${config.host}:${config.port}/mcp`
           });
+          return;
+        }
+
+        // Local filesystem directory browser for UI Folder Picker
+        if (method === 'GET' && pathname === '/api/fs/browse') {
+          const targetPath = url.searchParams.get('path') ?? undefined;
+          const listing = browseFilesystemDirectory(targetPath);
+          sendJson(res, 200, listing);
           return;
         }
 
@@ -364,6 +417,19 @@ export function createFramecraftServer(opts: {
           const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
           const id = `proj_${crypto.randomUUID().slice(0, 8)}`;
           const now = new Date().toISOString();
+
+          const rawFolders = Array.isArray(body.connectedFolders)
+            ? body.connectedFolders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+            : [];
+          const connectedFolders = Array.from(
+            new Set(rawFolders.map((f) => validateExistingDirectory(f)))
+          );
+
+          const resolvedOutputDir =
+            typeof body.outputDir === 'string' && body.outputDir.trim()
+              ? ensureOutputDirectory(body.outputDir)
+              : getDefaultVideosDir(config.defaultOutputDir);
+
           const project = bus.mutateProject({
             projectId: id,
             actor: 'user',
@@ -372,14 +438,15 @@ export function createFramecraftServer(opts: {
               id,
               mode: ProjectModeSchema.catch('create').parse(body.mode),
               title: String(body.title ?? 'Untitled video').trim() || 'Untitled video',
-              prompt: String(body.prompt ?? ''),
+              prompt: String(body.prompt ?? '').trim(),
               aspectRatio: AspectRatioSchema.catch('16:9').parse(body.aspectRatio),
               fps: 30,
               targetDurationMs: 15000,
               exportFormat: 'mp4',
-              styleId: typeof body.styleId === 'string' ? body.styleId : 'editorial-dark',
+              styleId: typeof body.styleId === 'string' ? body.styleId : 'warm-porcelain-espresso',
               effortHint: 'medium',
-              isProductDemo: Boolean(body.isProductDemo),
+              connectedFolders,
+              outputDir: resolvedOutputDir,
               scenes: [],
               createdAt: now,
               updatedAt: now
@@ -393,15 +460,182 @@ export function createFramecraftServer(opts: {
         if (projMatch && method === 'GET') {
           const project = db.getProject(projMatch[1]);
           if (!project) return sendJson(res, 404, { error: 'Not found' });
+          const fallbackOut = project.outputDir || getDefaultVideosDir(config.defaultOutputDir);
+          const jobs = db.listJobs(project.id);
           sendJson(res, 200, {
             project,
             versions: db.listVersions(project.id),
             media: db.listMediaAssets(project.id),
             voiceChunks: db.listVoiceChunks(project.id),
             notes: db.listUserNotes(project.id),
-            jobs: db.listJobs(project.id),
+            jobs,
+            videos: jobs.map((j) => jobToCreatedVideo(j, fallbackOut)),
+            folderSummaries: summarizeConnectedFolders(project.id, project.connectedFolders ?? []),
             activity: db.listActivity(project.id, 100)
           });
+          return;
+        }
+
+        if (projMatch && method === 'PATCH') {
+          const existing = db.getProject(projMatch[1]);
+          if (!existing) return sendJson(res, 404, { error: 'Not found' });
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+          const nextFolders = Array.isArray(body.connectedFolders)
+            ? Array.from(
+                new Set(
+                  body.connectedFolders
+                    .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+                    .map((f) => validateExistingDirectory(f))
+                )
+              )
+            : existing.connectedFolders ?? [];
+          const nextOutputDir =
+            typeof body.outputDir === 'string' && body.outputDir.trim()
+              ? ensureOutputDirectory(body.outputDir)
+              : existing.outputDir || getDefaultVideosDir(config.defaultOutputDir);
+
+          const project = bus.mutateProject({
+            projectId: existing.id,
+            actor: 'user',
+            action: 'update_project',
+            mutate: (p) => {
+              const cur = p ?? existing;
+              return {
+                ...cur,
+                title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : cur.title,
+                prompt: typeof body.prompt === 'string' ? body.prompt.trim() : cur.prompt,
+                aspectRatio: body.aspectRatio ? AspectRatioSchema.catch(cur.aspectRatio).parse(body.aspectRatio) : cur.aspectRatio,
+                styleId: typeof body.styleId === 'string' ? body.styleId : cur.styleId,
+                connectedFolders: nextFolders,
+                outputDir: nextOutputDir,
+                updatedAt: new Date().toISOString()
+              };
+            }
+          });
+          sendJson(res, 200, {
+            project,
+            folderSummaries: summarizeConnectedFolders(project.id, project.connectedFolders ?? [])
+          });
+          return;
+        }
+
+        if (projMatch && method === 'DELETE') {
+          const existing = db.getProject(projMatch[1]);
+          if (!existing) return sendJson(res, 404, { error: 'Not found' });
+          db.deleteProject(existing.id);
+          bus.emit({ actor: 'user', action: 'project_deleted', payload: { projectId: existing.id } });
+          sendJson(res, 200, { ok: true, deletedId: existing.id });
+          return;
+        }
+
+        // Connected local folders management for a project
+        const foldersMatch = pathname.match(/^\/api\/projects\/([^/]+)\/folders$/);
+        if (foldersMatch && method === 'GET') {
+          const project = db.getProject(foldersMatch[1]);
+          if (!project) return sendJson(res, 404, { error: 'Not found' });
+          sendJson(res, 200, {
+            connectedFolders: project.connectedFolders ?? [],
+            folderSummaries: summarizeConnectedFolders(project.id, project.connectedFolders ?? [])
+          });
+          return;
+        }
+
+        if (foldersMatch && method === 'POST') {
+          const project = db.getProject(foldersMatch[1]);
+          if (!project) return sendJson(res, 404, { error: 'Not found' });
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { folderPath?: string };
+          if (!body.folderPath?.trim()) return sendJson(res, 400, { error: 'folderPath is required' });
+          const canonical = validateExistingDirectory(body.folderPath);
+          const updated = bus.mutateProject({
+            projectId: project.id,
+            actor: 'user',
+            action: 'connect_folder',
+            mutate: (p) => {
+              const cur = p ?? project;
+              const merged = Array.from(new Set([...(cur.connectedFolders ?? []), canonical]));
+              return { ...cur, connectedFolders: merged, updatedAt: new Date().toISOString() };
+            }
+          });
+          sendJson(res, 200, {
+            project: updated,
+            folderSummaries: summarizeConnectedFolders(updated.id, updated.connectedFolders ?? [])
+          });
+          return;
+        }
+
+        if (foldersMatch && method === 'DELETE') {
+          const project = db.getProject(foldersMatch[1]);
+          if (!project) return sendJson(res, 404, { error: 'Not found' });
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as { folderPath?: string };
+          const target = body.folderPath?.trim();
+          const updated = bus.mutateProject({
+            projectId: project.id,
+            actor: 'user',
+            action: 'disconnect_folder',
+            mutate: (p) => {
+              const cur = p ?? project;
+              const filtered = (cur.connectedFolders ?? []).filter((f) => f !== target);
+              return { ...cur, connectedFolders: filtered, updatedAt: new Date().toISOString() };
+            }
+          });
+          sendJson(res, 200, {
+            project: updated,
+            folderSummaries: summarizeConnectedFolders(updated.id, updated.connectedFolders ?? [])
+          });
+          return;
+        }
+
+        // Safely serve media files from connected local folders into live HyperFrames previews
+        const localAssetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/local-asset$/);
+        if (localAssetMatch && method === 'GET') {
+          const project = db.getProject(localAssetMatch[1]);
+          if (!project) return sendJson(res, 404, { error: 'Not found' });
+          const reqPath = url.searchParams.get('path') ?? '';
+          const canonical = resolvePathInsideConnectedFolders(project.connectedFolders ?? [], reqPath);
+          if (!canonical || !fs.existsSync(canonical) || !fs.statSync(canonical).isFile()) {
+            return sendJson(res, 403, { error: 'File not found or outside connected local folders' });
+          }
+          const data = fs.readFileSync(canonical);
+          res.writeHead(200, {
+            'Content-Type': getMimeTypeForFile(canonical),
+            'Content-Length': data.length,
+            'Cache-Control': 'no-cache'
+          });
+          res.end(data);
+          return;
+        }
+
+        // Accounted Created Videos list for a project
+        const videosMatch = pathname.match(/^\/api\/projects\/([^/]+)\/videos$/);
+        if (videosMatch && method === 'GET') {
+          const project = db.getProject(videosMatch[1]);
+          if (!project) return sendJson(res, 404, { error: 'Not found' });
+          const outputDir = project.outputDir || getDefaultVideosDir(config.defaultOutputDir);
+          const videos = db.listJobs(project.id).map((j) => jobToCreatedVideo(j, outputDir));
+          sendJson(res, 200, { outputDir, videos });
+          return;
+        }
+
+        // Serve a rendered video file from disk for preview/download
+        const videoFileMatch = pathname.match(/^\/api\/videos\/([^/]+)\/file$/);
+        if (videoFileMatch && method === 'GET') {
+          const job = db.getJob(videoFileMatch[1]);
+          if (!job || !job.outputPath || !fs.existsSync(job.outputPath)) {
+            return sendJson(res, 404, { error: 'Rendered video file not found on disk' });
+          }
+          const st = fs.statSync(job.outputPath);
+          if (!st.isFile()) return sendJson(res, 400, { error: 'Output is a directory' });
+          const mime = getMimeTypeForFile(job.outputPath);
+          const isDownload = url.searchParams.get('download') === '1';
+          const headers: Record<string, string | number> = {
+            'Content-Type': mime,
+            'Content-Length': st.size
+          };
+          if (isDownload) {
+            headers['Content-Disposition'] = `attachment; filename="${path.basename(job.outputPath)}"`;
+          }
+          res.writeHead(200, headers);
+          fs.createReadStream(job.outputPath).pipe(res);
           return;
         }
 
@@ -413,104 +647,6 @@ export function createFramecraftServer(opts: {
           const html = compileCompositionHtml(project);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(html);
-          return;
-        }
-
-        // Seed 3 editorial starter scenes so users can inspect live 60fps playback immediately
-        const seedMatch = pathname.match(/^\/api\/projects\/([^/]+)\/seed-demo$/);
-        if (seedMatch && method === 'POST') {
-          const existing = db.getProject(seedMatch[1]);
-          if (!existing) return sendJson(res, 404, { error: 'Not found' });
-          const starterScenes = [
-            {
-              id: 'scene_01_title',
-              order: 0,
-              title: '01 · Opening Title',
-              kind: 'title' as const,
-              startMs: 0,
-              endMs: 4500,
-              css: '',
-              overlays: [],
-              notes: `${existing.title} — directed locally at 60fps.`,
-              html: `<div style="display:flex;flex-direction:column;justify-content:center;height:100%;padding:8%;background:#FAF7F2;color:#1F1C18;font-family:Georgia,serif;">
-                <div style="font-family:monospace;font-size:16px;letter-spacing:0.18em;text-transform:uppercase;color:#D95D39;margin-bottom:20px;">SCENE 01 / HYPERFRAMES STAGE</div>
-                <h1 style="font-size:74px;line-height:1.02;margin:0;letter-spacing:-0.03em;">${existing.title.replace(/</g, '&lt;')}</h1>
-                <p style="font-family:system-ui,sans-serif;font-size:24px;color:#5F574C;max-width:68%;margin-top:24px;line-height:1.45;">Local-first kinetic 2D composition driven by your connected coding agent.</p>
-                <div style="margin-top:36px;display:flex;gap:14px;font-family:monospace;font-size:15px;">
-                  <span style="background:#211D19;color:#FAF7F2;padding:8px 16px;border-radius:999px;">60 FPS STAGE</span>
-                  <span style="border:1px solid #DFD7C7;background:#F3EFE6;color:#1F1C18;padding:8px 16px;border-radius:999px;">${existing.aspectRatio} · ${existing.styleId}</span>
-                </div>
-              </div>`
-            },
-            {
-              id: 'scene_02_metrics',
-              order: 1,
-              title: '02 · Architecture Telemetry',
-              kind: 'chart' as const,
-              startMs: 4500,
-              endMs: 9500,
-              css: '',
-              overlays: [],
-              notes: 'Zero API keys, local MCP bridge, deterministic HyperFrames export.',
-              html: `<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;padding:8%;background:#211D19;color:#FAF7F2;font-family:system-ui,sans-serif;">
-                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3A332C;padding-bottom:20px;">
-                  <span style="font-family:monospace;font-size:15px;letter-spacing:0.16em;color:#A69C8E;">02 / HYPERFRAMES TELEMETRY</span>
-                  <span style="font-family:monospace;font-size:15px;color:#3D7A6E;">● 127.0.0.1:${config.port}/mcp</span>
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:auto 0;">
-                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
-                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">RENDER RATE</div>
-                    <div style="font-family:Georgia,serif;font-size:62px;color:#D95D39;margin-top:10px;">60fps</div>
-                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">Native HyperFrames stage</div>
-                  </div>
-                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
-                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">API KEYS</div>
-                    <div style="font-family:Georgia,serif;font-size:62px;color:#FAF7F2;margin-top:10px;">Zero</div>
-                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">T3 Code PKCE OAuth</div>
-                  </div>
-                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
-                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">EXPORTS</div>
-                    <div style="font-family:Georgia,serif;font-size:62px;color:#8FD1C2;margin-top:10px;">5×</div>
-                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">MP4 · WebM · MOV · GIF</div>
-                  </div>
-                </div>
-                <div style="font-family:monospace;font-size:14px;color:#A69C8E;">HYPERFRAMES ENGINE · DETERMINISTIC COMMAND BUS</div>
-              </div>`
-            },
-            {
-              id: 'scene_03_outro',
-              order: 2,
-              title: '03 · Kinetic Sign-Off',
-              kind: 'kinetic' as const,
-              startMs: 9500,
-              endMs: 14000,
-              css: '',
-              overlays: [],
-              notes: 'Edit any scene live or export locally via HyperFrames.',
-              html: `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;height:100%;padding:8%;background:#F3EFE6;color:#1F1C18;font-family:Georgia,serif;">
-                <div style="width:68px;height:68px;border-radius:18px;background:#D95D39;color:#FAF7F2;display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:32px;font-weight:700;margin-bottom:28px;">F</div>
-                <h2 style="font-size:68px;margin:0;letter-spacing:-0.03em;">Direct Video Like Code.</h2>
-                <p style="font-family:system-ui,sans-serif;font-size:24px;color:#5F574C;margin-top:20px;">framecraft · HyperFrames local motion studio</p>
-              </div>`
-            }
-          ];
-          const updated = bus.mutateProject({
-            projectId: existing.id,
-            actor: 'user',
-            action: 'upsert_scenes(hyperframes_starter)',
-            thought: 'Loaded 3-scene HyperFrames editorial starter composition.',
-            codeSnippet: 'upsert_scenes(3 scenes) -> 00:00:00:00 – 00:00:14:00\n+ engine: hyperframes (60fps)\n+ easing: spring(350, 30)',
-            mutate: (p) => {
-              const base = p ?? existing;
-              return {
-                ...base,
-                targetDurationMs: Math.max(base.targetDurationMs, 14000),
-                scenes: starterScenes,
-                updatedAt: new Date().toISOString()
-              };
-            }
-          });
-          sendJson(res, 200, { project: updated });
           return;
         }
 
@@ -528,7 +664,7 @@ export function createFramecraftServer(opts: {
           return;
         }
 
-        // Media upload (optional in Create, mandatory in Edit/Product Demo)
+        // Media upload
         const uploadMatch = pathname.match(/^\/api\/projects\/([^/]+)\/upload$/);
         if (uploadMatch && method === 'POST') {
           const pid = uploadMatch[1];
@@ -553,39 +689,78 @@ export function createFramecraftServer(opts: {
           return;
         }
 
-        // Export trigger
+        // Export trigger — renders MP4 (or chosen format) directly into the user's local Videos folder
         const exportMatch = pathname.match(/^\/api\/projects\/([^/]+)\/export$/);
         if (exportMatch && method === 'POST') {
           const pid = exportMatch[1];
           const project = db.getProject(pid);
           if (!project) return sendJson(res, 404, { error: 'Not found' });
-          const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+          if (project.scenes.length === 0) {
+            return sendJson(res, 400, { error: 'Add or generate scenes before rendering a video.' });
+          }
+          const raw = (await readBody(req)).toString('utf8').trim();
+          const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
           const format = ExportFormatSchema.catch(project.exportFormat).parse(body.format);
+          const targetOutputDir =
+            typeof body.outputDir === 'string' && body.outputDir.trim()
+              ? ensureOutputDirectory(body.outputDir)
+              : ensureOutputDirectory(project.outputDir || getDefaultVideosDir(config.defaultOutputDir));
+
+          if (targetOutputDir !== project.outputDir) {
+            db.saveProject({ ...project, outputDir: targetOutputDir, updatedAt: new Date().toISOString() });
+          }
+
           const jobId = `job_${crypto.randomUUID().slice(0, 8)}`;
           const now = new Date().toISOString();
           db.saveJob({ id: jobId, projectId: pid, kind: 'render', format, status: 'running', progress: 5, createdAt: now, updatedAt: now });
+          bus.recordActivity({
+            projectId: pid,
+            actor: 'system',
+            kind: 'render',
+            title: `Rendering ${format.toUpperCase()} via HyperFrames`,
+            detail: `Saving output to ${targetOutputDir}`
+          });
+
           void renderProjectLocal({
-            project,
-            outputDir: getExportsDir(pid),
+            project: { ...project, outputDir: targetOutputDir },
+            outputDir: targetOutputDir,
             format,
             onProgress: (progress) => {
               const cur = db.getJob(jobId);
               if (cur) db.saveJob({ ...cur, progress, updatedAt: new Date().toISOString() });
-              bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'running', progress } });
+              bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, projectId: pid, status: 'running', progress, outputDir: targetOutputDir } });
             }
           })
             .then((r) => {
               const cur = db.getJob(jobId);
               if (cur) db.saveJob({ ...cur, status: 'done', progress: 100, outputPath: r.outputPath, updatedAt: new Date().toISOString() });
-              bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'done', progress: 100, outputPath: r.outputPath } });
+              bus.recordActivity({
+                projectId: pid,
+                actor: 'system',
+                kind: 'render',
+                title: `Saved ${r.filename} (${Math.max(1, Math.round(r.sizeBytes / 1024))} KB)`,
+                detail: `Local folder: ${r.outputPath}`
+              });
+              bus.emit({
+                actor: 'system',
+                action: 'job_update',
+                payload: { jobId, projectId: pid, status: 'done', progress: 100, outputPath: r.outputPath, filename: r.filename, sizeBytes: r.sizeBytes, outputDir: targetOutputDir }
+              });
             })
             .catch((err) => {
               const cur = db.getJob(jobId);
               const msg = err instanceof Error ? err.message : String(err);
               if (cur) db.saveJob({ ...cur, status: 'error', error: msg, updatedAt: new Date().toISOString() });
-              bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, status: 'error', error: msg } });
+              bus.recordActivity({
+                projectId: pid,
+                actor: 'system',
+                kind: 'error',
+                title: `Render failed (${format.toUpperCase()})`,
+                detail: msg
+              });
+              bus.emit({ actor: 'system', action: 'job_update', payload: { jobId, projectId: pid, status: 'error', error: msg } });
             });
-          sendJson(res, 202, { jobId, format });
+          sendJson(res, 202, { jobId, format, outputDir: targetOutputDir });
           return;
         }
 

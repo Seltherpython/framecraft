@@ -15,16 +15,16 @@ test('Scene Reordering: updating order indices, emitting SSE, and persisting to 
   const projectId = 'proj_test_reorder';
   const initialProject: Project = {
     id: projectId,
-    title: 'Reorder Demo',
-    prompt: '',
+    title: 'Reorder Test',
+    prompt: 'Reorder test brief',
     mode: 'create',
     aspectRatio: '16:9',
     fps: 30,
     targetDurationMs: 9000,
-    styleId: 'editorial-light',
+    styleId: 'warm-porcelain-espresso',
     effortHint: 'medium',
     exportFormat: 'mp4',
-    isProductDemo: false,
+    connectedFolders: [],
     scenes: [
       {
         id: 'sc_a',
