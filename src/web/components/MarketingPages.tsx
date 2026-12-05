@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useScroll, useTransform } from 'motion/react';
 import {
   ArrowRight,
   Check,
@@ -17,6 +17,7 @@ import {
   Kbd,
   QUINTIC_REVEAL,
   SpotlightSurface,
+  SPRING_SNAPPY,
   STAGGER_CONTAINER,
   STAGGER_ITEM
 } from './Primitives';
@@ -67,7 +68,7 @@ const DEMO_SCENES = [
 const HERO_WAVEFORM = [
   32, 62, 84, 68, 46, 20, 12, 58, 90, 96, 74, 60, 80, 92, 68, 38,
   14, 64, 88, 94, 72, 58, 84, 70, 48, 22, 68, 90, 82, 74, 54, 42,
-  66, 76, 48, 36, 70, 82, 56, 44, 58, 66, 48, 72
+  66, 76, 48, 36, 70, 82, 56, 44
 ];
 
 function formatDemoTimecode(percent: number): string {
@@ -83,22 +84,49 @@ function formatDemoTimecode(percent: number): string {
 function CopyCommand({ cmd }: { cmd: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="inline-flex max-w-full items-center gap-3 rounded-xl border border-[#342E28] bg-[#1E1A16] px-4 py-2.5 font-mono text-xs text-[#FAF7F2]">
-      <Terminal className="h-3.5 w-3.5 shrink-0 text-[#D95D39]" />
-      <code className="truncate">{cmd}</code>
-      <button
+    <motion.div
+      whileHover={{ y: -1 }}
+      transition={SPRING_SNAPPY}
+      className="flex w-full max-w-full items-center justify-between gap-3 rounded-xl border border-[#342E28] bg-[#1E1A16] px-3.5 py-2.5 font-mono text-xs text-[#FAF7F2] sm:inline-flex sm:w-auto"
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Terminal className="h-3.5 w-3.5 shrink-0 text-[#D95D39]" />
+        <code className="truncate">{cmd}</code>
+      </div>
+      <motion.button
+        whileTap={{ scale: 0.9 }}
         type="button"
         onClick={() => {
           void navigator.clipboard.writeText(cmd);
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         }}
-        className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#342E28] bg-[#28231E] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#342E28] bg-[#28231E] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
         title="Copy command"
       >
-        {copied ? <Check className="h-3 w-3 text-[#68B8A4]" /> : <Copy className="h-3 w-3" />}
-      </button>
-    </div>
+        <AnimatePresence mode="wait">
+          {copied ? (
+            <motion.span
+              key="check"
+              initial={{ scale: 0.6, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.6, opacity: 0 }}
+            >
+              <Check className="h-3 w-3 text-[#68B8A4]" />
+            </motion.span>
+          ) : (
+            <motion.span
+              key="copy"
+              initial={{ scale: 0.6, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.6, opacity: 0 }}
+            >
+              <Copy className="h-3 w-3" />
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </motion.button>
+    </motion.div>
   );
 }
 
@@ -111,6 +139,13 @@ export function LandingPage({
 }) {
   const [playheadPct, setPlayheadPct] = useState(28);
   const [playing, setPlaying] = useState(true);
+  const showcaseRef = useRef<HTMLDivElement | null>(null);
+  const { scrollYProgress } = useScroll({
+    target: showcaseRef,
+    offset: ['start end', 'end start']
+  });
+  const showcaseY = useTransform(scrollYProgress, [0, 1], [16, -18]);
+  const showcaseScale = useTransform(scrollYProgress, [0, 0.35, 1], [0.985, 1, 0.99]);
 
   useEffect(() => {
     if (!playing) return;
@@ -125,30 +160,30 @@ export function LandingPage({
 
   return (
     <SmoothScroll>
-      <div className="min-h-screen w-full bg-[#FAF7F2] text-[#1F1C18]">
+      <div className="min-h-screen w-full overflow-x-clip bg-[#FAF7F2] text-[#1F1C18]">
         {/* Editorial Hero */}
         <SpotlightSurface className="border-b border-[#DFD7C7]">
-          <section className="mx-auto max-w-6xl px-6 pt-16 pb-20 sm:pt-24 sm:pb-24">
+          <section className="mx-auto max-w-6xl px-4 pt-12 pb-16 sm:px-6 sm:pt-20 sm:pb-24">
             <div className="mx-auto max-w-3xl text-center">
               <motion.p
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={QUINTIC_REVEAL}
-                className="font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#867C6E]"
+                className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-[#867C6E] sm:text-[11px]"
               >
                 Local-First HyperFrames Studio · Zero API Keys
               </motion.p>
 
               <BlurIn
                 word="Direct Video Like Code."
-                className="mt-4 text-5xl font-semibold tracking-tight text-[#1F1C18] sm:text-7xl"
+                className="mt-4 text-4xl font-semibold tracking-tight text-[#1F1C18] sm:text-6xl lg:text-7xl"
               />
 
               <motion.p
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ ...QUINTIC_REVEAL, delay: 0.1 }}
-                className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#5F574C] sm:text-lg"
+                transition={{ ...QUINTIC_REVEAL, delay: 0.14 }}
+                className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-[#5F574C] sm:text-base lg:text-lg"
               >
                 Bind Claude Code, OpenAI Codex, OpenCode, Cursor, or Antigravity straight to a 60fps HyperFrames stage and multi-track Dark Roast timeline—rendered locally on your own disk.
               </motion.p>
@@ -156,55 +191,62 @@ export function LandingPage({
               <motion.div
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ ...QUINTIC_REVEAL, delay: 0.16 }}
+                transition={{ ...QUINTIC_REVEAL, delay: 0.22 }}
                 className="mt-8 flex flex-wrap items-center justify-center gap-3"
               >
-                <Button
-                  variant="accent"
-                  size="lg"
-                  onClick={() => onNavigate('studio')}
-                  className="gap-2 px-7 font-semibold"
-                >
-                  <span>Open Studio</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  onClick={onOpenConnect}
-                  className="gap-2"
-                >
-                  <Plug className="h-4 w-4 text-[#D95D39]" />
-                  <span>Connect AI Agent</span>
-                </Button>
+                <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }} transition={SPRING_SNAPPY}>
+                  <Button
+                    variant="accent"
+                    size="lg"
+                    onClick={() => onNavigate('studio')}
+                    className="gap-2 px-6 font-semibold sm:px-7"
+                  >
+                    <span>Open Studio</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </motion.div>
+                <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }} transition={SPRING_SNAPPY}>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={onOpenConnect}
+                    className="gap-2"
+                  >
+                    <Plug className="h-4 w-4 text-[#D95D39]" />
+                    <span>Connect AI Agent</span>
+                  </Button>
+                </motion.div>
               </motion.div>
             </div>
 
-            {/* Live Interactive Dark Roast NLE Showcase (faithful to image-2.png) */}
+            {/* Scroll-Linked Live Interactive Dark Roast NLE Showcase */}
             <motion.div
-              initial={{ opacity: 0, y: 22 }}
+              ref={showcaseRef}
+              style={{ y: showcaseY, scale: showcaseScale }}
+              initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...QUINTIC_REVEAL, delay: 0.2 }}
-              className="mt-14 overflow-hidden rounded-2xl border border-[#342E28] bg-[#1A1714] text-[#F3EFE6] shadow-[0_28px_80px_rgba(31,28,24,0.22)]"
+              transition={{ ...QUINTIC_REVEAL, delay: 0.26 }}
+              className="mt-12 overflow-hidden rounded-2xl border border-[#342E28] bg-[#1A1714] text-[#F3EFE6] shadow-[0_28px_80px_rgba(31,28,24,0.22)] sm:mt-14"
             >
               {/* Top Window Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2E2823] bg-[#221E1A] px-4 py-2.5 font-mono text-[11px]">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2E2823] bg-[#221E1A] px-3.5 py-2.5 font-mono text-[11px] sm:px-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#D95D39]/80" />
                     <span className="h-2.5 w-2.5 rounded-full bg-[#D99B4E]/80" />
                     <span className="h-2.5 w-2.5 rounded-full bg-[#3D7A6E]/80" />
                   </div>
-                  <span className="text-[#8E8477]">short_film_cut.fcraft</span>
-                  <span className="hidden h-3 w-px bg-[#342E28] sm:inline-block" />
-                  <span className="hidden items-center gap-1.5 text-[#FAF7F2] sm:inline-flex">
-                    <span className="h-2 w-2 rounded-full bg-[#D95D39]" />
+                  <span className="truncate text-[#8E8477]">short_film_cut.fcraft</span>
+                  <span className="hidden h-3 w-px bg-[#342E28] md:inline-block" />
+                  <span className="hidden items-center gap-1.5 text-[#FAF7F2] md:inline-flex">
+                    <span className="h-2 w-2 rounded-full bg-[#D95D39] animate-pulse" />
                     Claude &amp; Codex (HyperFrames)
                   </span>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <button
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <motion.button
+                    whileTap={{ scale: 0.88 }}
                     type="button"
                     onClick={() => setPlaying((p) => !p)}
                     className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#2D2721] text-[#FAF7F2] hover:bg-[#3A332C] cursor-pointer"
@@ -215,24 +257,24 @@ export function LandingPage({
                     ) : (
                       <Play className="h-3 w-3 fill-current" />
                     )}
-                  </button>
+                  </motion.button>
                   <span className="font-semibold text-[#FAF7F2]">
                     {formatDemoTimecode(playheadPct)}
                   </span>
-                  <span className="text-[#7E7468]">60fps</span>
+                  <span className="hidden text-[#7E7468] sm:inline">60fps</span>
                 </div>
               </div>
 
               {/* Split Stage + Agent Stream */}
               <div className="grid grid-cols-1 divide-y divide-[#2E2823] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
                 {/* Cinema Stage Preview */}
-                <div className="flex flex-col bg-[#161311] p-4 lg:col-span-8">
+                <div className="flex flex-col bg-[#161311] p-3.5 sm:p-4 lg:col-span-8">
                   <div className="mb-3 flex items-center justify-between font-mono text-[10px] text-[#7E7468]">
-                    <span>Comp 01 · 1920×1080 · HyperFrames</span>
-                    <span>60.0 fps locked</span>
+                    <span className="truncate">Comp 01 · 1920×1080 · HyperFrames</span>
+                    <span className="shrink-0">60.0 fps locked</span>
                   </div>
 
-                  <div className="relative flex h-56 items-center justify-center overflow-hidden rounded-xl border border-[#2C2722] bg-[#14110E] sm:h-64">
+                  <div className="relative flex h-48 items-center justify-center overflow-hidden rounded-xl border border-[#2C2722] bg-[#14110E] sm:h-64">
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
@@ -248,32 +290,35 @@ export function LandingPage({
                       className="pointer-events-none absolute h-[75%] w-[86%] opacity-35"
                       fill="none"
                     >
-                      <path
+                      <motion.path
                         d="M 20 165 C 180 185, 290 20, 575 60"
                         stroke="#867C6E"
                         strokeWidth="1.2"
                         strokeDasharray="4 5"
+                        initial={{ pathLength: 0.2, opacity: 0.4 }}
+                        animate={{ pathLength: 1, opacity: 0.85 }}
+                        transition={{ duration: 1.6, ease: [0.22, 1, 0.36, 1] }}
                       />
                     </svg>
 
                     <AnimatePresence mode="wait">
                       <motion.div
                         key={activeDemo.id}
-                        initial={{ opacity: 0, scale: 0.94, y: 6 }}
+                        initial={{ opacity: 0, scale: 0.93, y: 8 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 1.03, y: -6 }}
-                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                        className="relative z-10 text-center"
+                        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                        className="relative z-10 px-4 text-center"
                       >
                         <div className="mb-1.5 text-left font-mono text-[10px] text-[#D97757]">
                           {activeDemo.id} · {activeDemo.spring}
                         </div>
-                        <div className="relative border border-[#D95D39]/80 px-8 py-4 sm:px-12">
+                        <div className="relative border border-[#D95D39]/80 px-5 py-3.5 sm:px-12 sm:py-4">
                           <span className="absolute -top-1 -left-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
                           <span className="absolute -top-1 -right-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
                           <span className="absolute -bottom-1 -left-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
                           <span className="absolute -bottom-1 -right-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
-                          <span className="font-sans text-2xl font-bold tracking-[0.26em] text-[#FAF7F2] sm:text-4xl">
+                          <span className="font-sans text-xl font-bold tracking-[0.22em] text-[#FAF7F2] sm:text-4xl">
                             {activeDemo.label}
                           </span>
                         </div>
@@ -297,28 +342,39 @@ export function LandingPage({
                       Cut silences in Track 1, sync transitions to the beat, and give the title a crisp spring pop.
                     </p>
 
-                    <div className="mt-4 space-y-1.5">
-                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#E07C5D]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#D95D39]" />
-                        <span className="truncate">{activeDemo.diffTitle}</span>
-                      </div>
-                      <div className="border-l border-[#342E28] pl-3 font-mono text-[10px] leading-5 text-[#9B9184]">
-                        {activeDemo.diffLines.map((l) => (
-                          <div key={l}>{l}</div>
-                        ))}
-                        <div className="text-[#D97762]">{activeDemo.removed}</div>
-                        <div className="text-[#68B8A4]">{activeDemo.added}</div>
-                      </div>
-                    </div>
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activeDemo.id}
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.22 }}
+                        className="mt-4 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2 font-mono text-[11px] text-[#E07C5D]">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D95D39]" />
+                          <span className="truncate">{activeDemo.diffTitle}</span>
+                        </div>
+                        <div className="border-l border-[#342E28] pl-3 font-mono text-[10px] leading-5 text-[#9B9184]">
+                          {activeDemo.diffLines.map((l) => (
+                            <div key={l} className="truncate">
+                              {l}
+                            </div>
+                          ))}
+                          <div className="text-[#D97762]">{activeDemo.removed}</div>
+                          <div className="text-[#68B8A4]">{activeDemo.added}</div>
+                        </div>
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => onNavigate('studio')}
-                    className="mt-4 flex items-center justify-between border-t border-[#2A241F] pt-3 font-mono text-[11px] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
+                    className="group mt-4 flex items-center justify-between border-t border-[#2A241F] pt-3 font-mono text-[11px] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
                   >
                     <span>Open full HyperFrames editor...</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#D95D39]" />
+                    <ArrowRight className="h-3.5 w-3.5 text-[#D95D39] transition-transform group-hover:translate-x-1" />
                   </button>
                 </div>
               </div>
@@ -330,7 +386,7 @@ export function LandingPage({
                   const pct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
                   setPlayheadPct(pct);
                 }}
-                className="relative cursor-ew-resize border-t border-[#2E2823] bg-[#181512] px-4 py-3"
+                className="relative cursor-ew-resize border-t border-[#2E2823] bg-[#181512] px-3.5 py-3 sm:px-4"
               >
                 <div
                   className="pointer-events-none absolute top-0 bottom-0 z-20 w-[1.5px] bg-[#D95D39] shadow-[0_0_8px_rgba(217,93,57,0.75)]"
@@ -338,36 +394,61 @@ export function LandingPage({
                 />
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">V1 · Scenes</span>
+                    <span className="hidden w-20 shrink-0 font-mono text-[10px] text-[#7E7468] sm:inline">
+                      V1 · Scenes
+                    </span>
                     <div className="grid flex-1 grid-cols-3 gap-1.5 font-mono text-[10px] text-[#DFD7C7]">
-                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">01_Velocity.hf</div>
-                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">02_Telemetry.hf</div>
-                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">03_Export.hf</div>
+                      {['01_Velocity.hf', '02_Telemetry.hf', '03_Export.hf'].map((clip, i) => (
+                        <div
+                          key={clip}
+                          className={`truncate rounded border px-2 py-1 transition-colors ${
+                            sceneIdx === i
+                              ? 'border-[#D95D39]/70 bg-[#2E241E] text-[#FAF7F2]'
+                              : 'border-[#3A332C] bg-[#28231E]'
+                          }`}
+                        >
+                          {clip}
+                        </div>
+                      ))}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">T1 · Titles</span>
-                    <div className="relative flex h-6 flex-1 items-center rounded border border-[#5A3122] bg-[#3B2118] px-2.5 font-mono text-[10px] text-[#F0D5C8]">
-                      <span>{activeDemo.id} · {activeDemo.spring}</span>
-                      {[44, 68, 88].map((pos) => (
+                    <span className="hidden w-20 shrink-0 font-mono text-[10px] text-[#7E7468] sm:inline">
+                      T1 · Titles
+                    </span>
+                    <div className="relative flex h-6 flex-1 items-center overflow-hidden rounded border border-[#5A3122] bg-[#3B2118] px-2.5 font-mono text-[10px] text-[#F0D5C8]">
+                      <span className="truncate">
+                        {activeDemo.id} · {activeDemo.spring}
+                      </span>
+                      {[48, 70, 90].map((pos) => (
                         <span
                           key={pos}
                           style={{ left: `${pos}%` }}
-                          className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#D97757] bg-[#3B2118]"
+                          className="absolute top-1/2 hidden h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#D97757] bg-[#3B2118] sm:block"
                         />
                       ))}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">A1 · Audio</span>
+                    <span className="hidden w-20 shrink-0 font-mono text-[10px] text-[#7E7468] sm:inline">
+                      A1 · Audio
+                    </span>
                     <div className="flex h-5 flex-1 items-center gap-[2px]">
-                      {HERO_WAVEFORM.map((h, i) => (
-                        <div
-                          key={i}
-                          className="flex-1 rounded-[1px] bg-[#5DA997]/80"
-                          style={{ height: `${Math.max(4, Math.round(h * 0.18))}px` }}
-                        />
-                      ))}
+                      {HERO_WAVEFORM.map((h, i) => {
+                        const barPct = (i / HERO_WAVEFORM.length) * 100;
+                        const active = Math.abs(barPct - playheadPct) < 5;
+                        return (
+                          <div
+                            key={i}
+                            className={`flex-1 rounded-[1px] transition-all duration-150 ${
+                              active ? 'bg-[#8FD1C2]' : 'bg-[#5DA997]/75'
+                            }`}
+                            style={{
+                              height: `${Math.max(4, Math.round(h * (active ? 0.22 : 0.17)))}px`
+                            }}
+                          />
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -376,8 +457,8 @@ export function LandingPage({
           </section>
         </SpotlightSurface>
 
-        {/* Editorial 3-Pillar Architecture Section (Hairline Magazine Grid — Zero Card Soup) */}
-        <section className="mx-auto max-w-6xl px-6 py-24">
+        {/* Editorial 3-Pillar Architecture Section */}
+        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
           <div className="flex flex-col justify-between gap-4 border-b border-[#DFD7C7] pb-8 md:flex-row md:items-end">
             <div>
               <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
@@ -398,7 +479,7 @@ export function LandingPage({
             animate="visible"
             className="grid grid-cols-1 divide-y divide-[#DFD7C7] md:grid-cols-3 md:divide-x md:divide-y-0"
           >
-            <motion.div variants={STAGGER_ITEM} className="py-8 md:pr-8">
+            <motion.div variants={STAGGER_ITEM} className="py-7 md:py-8 md:pr-8">
               <div className="font-mono text-xs font-semibold text-[#D95D39]">01 / T3 CODE AUTH</div>
               <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
                 Account-Native OAuth &amp; CLI Probing
@@ -409,14 +490,14 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={onOpenConnect}
-                className="mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
+                className="group mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
               >
                 <span>Open Provider Studio</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
               </button>
             </motion.div>
 
-            <motion.div variants={STAGGER_ITEM} className="py-8 md:px-8">
+            <motion.div variants={STAGGER_ITEM} className="py-7 md:px-8 md:py-8">
               <div className="font-mono text-xs font-semibold text-[#D95D39]">02 / HYPERFRAMES ENGINE</div>
               <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
                 60fps Stage, Local Deterministic Render
@@ -424,13 +505,13 @@ export function LandingPage({
               <p className="mt-3 text-sm leading-relaxed text-[#5F574C]">
                 Every scene your agent authors is deterministic HyperFrames HTML/CSS/SVG. Preview live in the cinema stage at zero render cost, then export crisp MP4, WebM, MOV, GIF, or PNG.
               </p>
-              <div className="mt-5 flex items-center gap-2 font-mono text-[11px] text-[#5F574C]">
+              <div className="mt-5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#5F574C]">
                 <span>Play/Pause</span> <Kbd>Space</Kbd>
                 <span className="ml-2">Note</span> <Kbd>C</Kbd>
               </div>
             </motion.div>
 
-            <motion.div variants={STAGGER_ITEM} className="py-8 md:pl-8">
+            <motion.div variants={STAGGER_ITEM} className="py-7 md:py-8 md:pl-8">
               <div className="font-mono text-xs font-semibold text-[#D95D39]">03 / ZERO QUOTA WASTE</div>
               <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
                 Piggybacked Notes &amp; Batch Scene Diffs
@@ -441,16 +522,21 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={() => onNavigate('how-to-use')}
-                className="mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
+                className="group mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
               >
                 <span>Read Quickstart</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
               </button>
             </motion.div>
           </motion.div>
 
           {/* Local Quickstart Command Strip */}
-          <div className="mt-10 flex flex-col items-start justify-between gap-5 rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-6 sm:flex-row sm:items-center sm:p-8">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...QUINTIC_REVEAL, delay: 0.25 }}
+            className="mt-8 flex flex-col items-start justify-between gap-5 rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-5 sm:mt-10 sm:flex-row sm:items-center sm:p-8"
+          >
             <div>
               <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#3D7A6E]">
                 <ShieldCheck className="h-4 w-4" /> 100% Local Disk · Zero Telemetry
@@ -460,12 +546,12 @@ export function LandingPage({
               </p>
             </div>
             <CopyCommand cmd="npx @framecraft/cli start" />
-          </div>
+          </motion.div>
         </section>
 
         {/* Clean Editorial Footer */}
         <footer className="border-t border-[#DFD7C7] bg-[#F3EFE6]/60">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-7 text-xs text-[#5F574C]">
+          <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 py-7 text-xs text-[#5F574C] sm:flex-row sm:items-center sm:px-6">
             <div className="flex items-center gap-2.5">
               <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#D95D39] font-mono text-xs font-bold text-[#FAF7F2]">
                 F
@@ -474,7 +560,7 @@ export function LandingPage({
               <span className="text-[#CEC3AE]">·</span>
               <span className="font-mono text-[11px] text-[#867C6E]">HyperFrames + T3 Code Auth</span>
             </div>
-            <div className="flex items-center gap-5 font-medium">
+            <div className="flex flex-wrap items-center gap-5 font-medium">
               <button type="button" onClick={() => onNavigate('studio')} className="hover:text-[#1F1C18] cursor-pointer">
                 Studio
               </button>
@@ -525,14 +611,19 @@ export function InfoPage({ onNavigate }: { onNavigate: (page: PageRoute) => void
 
   return (
     <SmoothScroll>
-      <div className="mx-auto max-w-6xl px-6 py-16">
-        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
+      <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
           {/* Left Sticky Editorial Summary */}
-          <div className="lg:col-span-5 lg:sticky lg:top-24 lg:self-start">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={QUINTIC_REVEAL}
+            className="lg:sticky lg:top-24 lg:col-span-5 lg:self-start"
+          >
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
               Architecture &amp; Specification
             </p>
-            <h1 className="mt-3 font-display text-4xl font-semibold text-[#1F1C18] sm:text-5xl">
+            <h1 className="mt-3 font-display text-3xl font-semibold text-[#1F1C18] sm:text-5xl">
               Video engineering separated from AI reasoning.
             </h1>
             <p className="mt-4 text-sm leading-relaxed text-[#5F574C]">
@@ -547,12 +638,21 @@ export function InfoPage({ onNavigate }: { onNavigate: (page: PageRoute) => void
                 Open Studio
               </Button>
             </div>
-          </div>
+          </motion.div>
 
           {/* Right Numbered Spec List */}
-          <div className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-7">
+          <motion.div
+            variants={STAGGER_CONTAINER}
+            initial="hidden"
+            animate="visible"
+            className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-7"
+          >
             {specs.map((s) => (
-              <div key={s.num} className="py-7">
+              <motion.div
+                key={s.num}
+                variants={STAGGER_ITEM}
+                className="py-7"
+              >
                 <div className="flex items-center gap-3 font-mono text-[11px] uppercase tracking-wider">
                   <span className="font-bold text-[#D95D39]">{s.num}</span>
                   <span className="text-[#867C6E]">{s.eyebrow}</span>
@@ -561,9 +661,9 @@ export function InfoPage({ onNavigate }: { onNavigate: (page: PageRoute) => void
                   {s.title}
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
-              </div>
+              </motion.div>
             ))}
-          </div>
+          </motion.div>
         </div>
       </div>
     </SmoothScroll>
@@ -609,13 +709,18 @@ export function HowToUsePage({
 
   return (
     <SmoothScroll>
-      <div className="mx-auto max-w-6xl px-6 py-16">
-        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
-          <div className="lg:col-span-4 lg:sticky lg:top-24 lg:self-start">
+      <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={QUINTIC_REVEAL}
+            className="lg:sticky lg:top-24 lg:col-span-4 lg:self-start"
+          >
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
               Quickstart Guide
             </p>
-            <h1 className="mt-3 font-display text-4xl font-semibold text-[#1F1C18] sm:text-5xl">
+            <h1 className="mt-3 font-display text-3xl font-semibold text-[#1F1C18] sm:text-5xl">
               From local boot to 1080p export in five steps.
             </h1>
             <p className="mt-4 text-sm leading-relaxed text-[#5F574C]">
@@ -630,22 +735,31 @@ export function HowToUsePage({
                 Open Studio
               </Button>
             </div>
-          </div>
+          </motion.div>
 
-          <div className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-8">
+          <motion.div
+            variants={STAGGER_CONTAINER}
+            initial="hidden"
+            animate="visible"
+            className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-8"
+          >
             {steps.map((s) => (
-              <div key={s.num} className="flex flex-col gap-3 py-7 sm:flex-row sm:gap-6">
+              <motion.div
+                key={s.num}
+                variants={STAGGER_ITEM}
+                className="flex flex-col gap-3 py-7 sm:flex-row sm:gap-6"
+              >
                 <span className="w-10 shrink-0 font-mono text-sm font-bold text-[#D95D39]">
                   {s.num}
                 </span>
-                <div className="flex-1 space-y-2.5">
+                <div className="min-w-0 flex-1 space-y-2.5">
                   <h3 className="font-display text-2xl font-semibold text-[#1F1C18]">{s.title}</h3>
                   <p className="text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
                   {s.cmd && <CopyCommand cmd={s.cmd} />}
                 </div>
-              </div>
+              </motion.div>
             ))}
-          </div>
+          </motion.div>
         </div>
       </div>
     </SmoothScroll>

@@ -19,7 +19,7 @@ export const SPRING_SNAPPY = {
 };
 
 export const QUINTIC_REVEAL = {
-  duration: 0.6,
+  duration: 0.58,
   ease: [0.22, 1, 0.36, 1] as const
 };
 
@@ -28,20 +28,43 @@ export const STAGGER_CONTAINER = {
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.06,
-      delayChildren: 0.04
+      staggerChildren: 0.065,
+      delayChildren: 0.05
     }
   }
 };
 
 export const STAGGER_ITEM = {
-  hidden: { opacity: 0, y: 12 },
+  hidden: { opacity: 0, y: 14 },
   visible: {
     opacity: 1,
     y: 0,
     transition: { duration: 0.48, ease: [0.22, 1, 0.36, 1] as const }
   }
 };
+
+export function PageTransition({
+  children,
+  routeKey,
+  className = ''
+}: {
+  children: React.ReactNode;
+  routeKey: string;
+  className?: string;
+}) {
+  return (
+    <motion.div
+      key={routeKey}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+      className={cn('flex flex-1 flex-col', className)}
+    >
+      {children}
+    </motion.div>
+  );
+}
 
 export function MicroNoiseOverlay() {
   return (
@@ -74,14 +97,36 @@ export function BlurIn({
   className?: string;
   delay?: number;
 }) {
+  const words = word.split(' ');
   return (
     <motion.h1
-      initial={{ filter: 'blur(6px)', opacity: 0, y: 10 }}
-      animate={{ filter: 'blur(0px)', opacity: 1, y: 0 }}
-      transition={{ duration: 0.65, delay, ease: [0.22, 1, 0.36, 1] }}
+      initial="hidden"
+      animate="visible"
+      variants={{
+        hidden: {},
+        visible: {
+          transition: { staggerChildren: 0.06, delayChildren: delay }
+        }
+      }}
       className={cn('font-display tracking-tight', className)}
     >
-      {word}
+      {words.map((w, idx) => (
+        <motion.span
+          key={`${w}-${idx}`}
+          variants={{
+            hidden: { filter: 'blur(7px)', opacity: 0, y: 12 },
+            visible: {
+              filter: 'blur(0px)',
+              opacity: 1,
+              y: 0,
+              transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] }
+            }
+          }}
+          className="mr-[0.26em] inline-block last:mr-0"
+        >
+          {w}
+        </motion.span>
+      ))}
     </motion.h1>
   );
 }
@@ -102,7 +147,7 @@ export function SpotlightSurface({
     mouseY.set(e.clientY - rect.top);
   };
 
-  const background = useMotionTemplate`radial-gradient(560px circle at ${mouseX}px ${mouseY}px, rgba(217, 93, 57, 0.065), transparent 72%)`;
+  const background = useMotionTemplate`radial-gradient(600px circle at ${mouseX}px ${mouseY}px, rgba(217, 93, 57, 0.075), transparent 72%)`;
 
   return (
     <div
@@ -131,8 +176,8 @@ export function SurfaceCard({
   const interactive = Boolean(onClick);
   return (
     <motion.div
-      whileHover={interactive ? { y: -2 } : undefined}
-      whileTap={interactive ? { scale: 0.992 } : undefined}
+      whileHover={interactive ? { y: -3 } : undefined}
+      whileTap={interactive ? { scale: 0.988 } : undefined}
       transition={SPRING_SNAPPY}
       onClick={onClick}
       className={cn(

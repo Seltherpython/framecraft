@@ -480,10 +480,13 @@ export function AgentConnectModal({
 
   return (
     <motion.div
+      role="dialog"
+      aria-modal="true"
+      data-lenis-prevent
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1C18]/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1C18]/60 p-2.5 backdrop-blur-sm sm:p-4"
       onClick={onClose}
     >
       <motion.div
@@ -492,22 +495,22 @@ export function AgentConnectModal({
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
         transition={SPRING_TRANSITION}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[min(86vh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#FAF7F2] shadow-[0_24px_80px_rgba(31,28,24,0.32)]"
+        className="flex h-[min(92vh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#FAF7F2] shadow-[0_24px_80px_rgba(31,28,24,0.32)]"
       >
         {/* Pinned Top Bar */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#DFD7C7] bg-[#F3EFE6] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#DFD7C7] bg-[#F3EFE6] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#867C6E]">
-              <span>T3 Code Provider Auth Engine</span>
-              <span className="text-[#CEC3AE]">·</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#867C6E]">
+              <span>T3 Code Provider Auth</span>
+              <span className="hidden text-[#CEC3AE] sm:inline">·</span>
               <span className="text-[#D95D39]">HyperFrames MCP Bridge</span>
             </div>
-            <h2 className="mt-0.5 font-display text-2xl font-bold text-[#1F1C18]">
+            <h2 className="mt-0.5 truncate font-display text-xl font-bold text-[#1F1C18] sm:text-2xl">
               Connect Your AI Agent
             </h2>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -515,7 +518,7 @@ export function AgentConnectModal({
               onClick={() => void refreshProbes()}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${probingAll ? 'animate-spin' : ''}`} />
-              <span>{probingAll ? 'Probing...' : 'Refresh Probes'}</span>
+              <span className="hidden sm:inline">{probingAll ? 'Probing...' : 'Refresh Probes'}</span>
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
               <X className="h-4 w-4" />
@@ -526,7 +529,10 @@ export function AgentConnectModal({
         {/* Master-Detail Body */}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Left Provider Rail */}
-          <aside className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-[#DFD7C7] bg-[#F3EFE6]/70 p-3 md:w-64 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-r md:border-b-0">
+          <aside
+            data-lenis-prevent
+            className="flex shrink-0 flex-row gap-1.5 overflow-x-auto border-b border-[#DFD7C7] bg-[#F3EFE6]/70 p-2.5 sm:p-3 md:w-64 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-r md:border-b-0"
+          >
             <div className="hidden px-2.5 pb-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#867C6E] md:block">
               Providers ({cards.length})
             </div>
@@ -574,7 +580,7 @@ export function AgentConnectModal({
           </aside>
 
           {/* Right Spacious Auth Workspace */}
-          <div className="flex-1 overflow-y-auto p-6">
+          <div data-lenis-prevent className="flex-1 overflow-y-auto p-4 sm:p-6">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeCard.id}
@@ -1018,13 +1024,13 @@ export function AgentConnectModal({
         </div>
 
         {/* Always-Visible Pinned Dark Roast MCP Footer */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#3A332C] bg-[#211D19] px-6 py-3 text-xs text-[#F3EFE6]">
-          <div className="flex flex-wrap items-center gap-2.5 text-[#A69C8E]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-[#3A332C] bg-[#211D19] px-4 py-3 text-xs text-[#F3EFE6] sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[#A69C8E]">
             <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#D95D39]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#3D7A6E]" />
-              HyperFrames MCP Endpoint
+              HyperFrames MCP
             </span>
-            <code className="rounded-md border border-[#3A332C] bg-[#2B2621] px-2.5 py-0.5 font-mono text-[11px] text-[#FAF7F2]">
+            <code className="max-w-full truncate rounded-md border border-[#3A332C] bg-[#2B2621] px-2 py-0.5 font-mono text-[11px] text-[#FAF7F2]">
               {mcpUrl}
             </code>
           </div>

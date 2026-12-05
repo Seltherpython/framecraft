@@ -62,9 +62,12 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
   :root { ${style.cssVars} }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: ${dims.width}px;
-    height: ${dims.height}px;
+    width: 100%;
+    height: 100%;
     overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     background: var(--bg);
     color: var(--ink);
     font-family: var(--font-body);
@@ -74,6 +77,8 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
     position: relative;
     width: ${dims.width}px;
     height: ${dims.height}px;
+    flex-shrink: 0;
+    transform-origin: center center;
     overflow: hidden;
     background: var(--bg);
   }
@@ -83,7 +88,6 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 8%;
   }
   .fc-overlay {
     font-family: var(--font-display);
@@ -113,6 +117,20 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
     ${scenesMarkup}
   </div>
   <script>
+    (function() {
+      var comp = document.getElementById('composition');
+      var W = ${dims.width};
+      var H = ${dims.height};
+      function fitStage() {
+        if (!comp) return;
+        var vw = window.innerWidth || W;
+        var vh = window.innerHeight || H;
+        var scale = Math.min(vw / W, vh / H);
+        comp.style.transform = Math.abs(scale - 1) < 0.001 ? '' : 'scale(' + scale + ')';
+      }
+      fitStage();
+      window.addEventListener('resize', fitStage);
+    })();
     window.__fcSeek = function(ms) {
       var scenes = document.querySelectorAll('.fc-scene');
       scenes.forEach(function(el) {
@@ -121,6 +139,7 @@ export function compileCompositionHtml(project: Project, playheadMs?: number): s
         el.style.display = (ms >= s && ms < s + d) ? 'flex' : 'none';
       });
     };
+    window.__fcSeek(${playheadMs ?? 0});
     window.addEventListener('message', function(ev) {
       if (ev.data && ev.data.type === 'fc-seek' && typeof ev.data.ms === 'number') {
         window.__fcSeek(ev.data.ms);
