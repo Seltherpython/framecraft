@@ -60,18 +60,24 @@ Watch the canvas, timeline, and agent feed update live as your agent scripts and
 ## CLI Reference
 
 ```bash
+# Install once (no npm publish needed - installs straight from GitHub)
+npm install -g github:Seltherpython/framecraft
+
+# Prepare the workspace and report what this machine can do
+framecraft init
+
 # Start local studio and MCP server
-npx @framecraft/cli start [--port 4321] [--host 127.0.0.1]
+framecraft start [--port 4321] [--host 127.0.0.1]
 
 # Verify system readiness (Chrome, FFmpeg, Node, disk space)
-npx @framecraft/cli checklist [--json]
+framecraft checklist [--json]
 
 # Install framecraft MCP skill for a specific agent
-npx @framecraft/cli install-skill --agent <claude|codex|opencode|antigravity|cursor>
+framecraft install-skill --agent <claude|codex|opencode|antigravity|cursor>
 
 # Headless agents: list what is installed, then install an adapter
-npx @framecraft/cli acp list
-npx @framecraft/cli acp install <claude|opencode|cursor|antigravity>
+framecraft acp list
+framecraft acp install <claude|opencode|cursor|antigravity>
 ```
 
 ### Headless agents (ACP)

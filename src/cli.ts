@@ -5,7 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { runChecklist } from './server/checklist.js';
 import { CommandBus } from './server/commandBus.js';
-import { getPublicConfig, loadConfig } from './server/config.js';
+import { getConfigPath, getDataDir, getPublicConfig, loadConfig } from './server/config.js';
 import { FramecraftDb } from './server/db.js';
 import { createFramecraftServer } from './server/http.js';
 import { generateSkillMarkdown } from './server/mcp.js';
@@ -82,6 +82,36 @@ async function main(): Promise<void> {
         console.log(`[${item.status.toUpperCase()}] (${item.group}) ${item.label} — ${item.detail}`);
       }
     }
+    return;
+  }
+
+  if (cmd === 'init') {
+    // Set up the local workspace and report what this machine can actually do.
+    // Deliberately passive: creates directories and an empty database, never
+    // starts a server or downloads anything.
+    const dataDir = getDataDir();
+    const db = new FramecraftDb();
+    db.close();
+
+    console.log('framecraft is ready.\n');
+    console.log(`  Data directory  ${dataDir}`);
+    console.log(`  Config file     ${getConfigPath()}`);
+    console.log(`  Database        ${path.join(dataDir, 'framecraft.db')}`);
+    console.log(`  Node            ${process.version}`);
+    console.log(`  Platform        ${process.platform} ${process.arch}`);
+
+    const providers = await probeAcpProviders();
+    const ready = providers.filter((p) => p.installed);
+    console.log(`\n  Headless agents ${ready.length} of ${providers.length} ready`);
+    for (const p of ready) console.log(`    - ${p.id} (${p.version ?? p.source})`);
+    if (ready.length === 0) {
+      console.log('    Install one with: framecraft acp install claude');
+    }
+
+    console.log('\nNext:');
+    console.log(`  framecraft start            open the studio at http://127.0.0.1:${port}`);
+    console.log('  framecraft checklist        verify Chrome, FFmpeg and disk space');
+    console.log('  framecraft acp install <id> add a headless agent adapter\n');
     return;
   }
 
