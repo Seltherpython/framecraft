@@ -15,8 +15,12 @@ function parseFlag(args: string[], name: string): string | undefined {
   return idx >= 0 ? args[idx + 1] : undefined;
 }
 
-async function runStdioBridge(port: number, host: string): Promise<void> {
+async function runStdioBridge(port: number, host: string, localToken?: string): Promise<void> {
   const url = `http://${host}:${port}/mcp`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (localToken) {
+    headers.Authorization = `Bearer ${localToken}`;
+  }
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     const trimmed = line.trim();
@@ -24,7 +28,7 @@ async function runStdioBridge(port: number, host: string): Promise<void> {
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: trimmed
       });
       const text = await res.text();
@@ -92,7 +96,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'mcp-stdio') {
-    await runStdioBridge(port, host);
+    await runStdioBridge(port, host, cfg.localToken);
     return;
   }
 
