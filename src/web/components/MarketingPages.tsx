@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
-  Cpu,
-  Film,
-  Layers,
-  Lock,
+  Check,
+  Copy,
+  Pause,
+  Play,
   Plug,
   ShieldCheck,
   Terminal
@@ -17,21 +17,89 @@ import {
   Kbd,
   QUINTIC_REVEAL,
   SpotlightSurface,
-  SurfaceCard
+  STAGGER_CONTAINER,
+  STAGGER_ITEM
 } from './Primitives';
-import { Badge, Button } from './ui';
+import { Button } from './ui';
 import { SmoothScroll } from './SmoothScroll';
 
 export type PageRoute = 'studio' | 'landing' | 'info' | 'how-to-use' | 'styles';
 
+const DEMO_SCENES = [
+  {
+    id: '#title_01',
+    label: 'VELOCITY',
+    spring: 'spring(350, 30)',
+    diffTitle: 'apply_motion_preset(kinetic_pop)',
+    diffLines: [
+      'strip_silence(A1, -42dB) -> 4 cuts',
+      'snap_to_transients(60-110Hz) -> 3 drops'
+    ],
+    removed: '- easing: linear',
+    added: '+ easing: spring(350, 30)'
+  },
+  {
+    id: '#metric_02',
+    label: '60 FPS LOCKED',
+    spring: 'hyperframes.render()',
+    diffTitle: 'upsert_scenes(telemetry_cards)',
+    diffLines: [
+      'bind_mcp("127.0.0.1:4321/mcp") -> ok',
+      'compile_hyperframes(1920x1080) -> 0 errors'
+    ],
+    removed: '- cloud_api_key: required',
+    added: '+ auth: t3_code_pkce_oauth'
+  },
+  {
+    id: '#export_03',
+    label: 'LOCAL DISK',
+    spring: 'crf(16) · h264',
+    diffTitle: 'export_video(format="mp4")',
+    diffLines: [
+      'capture_frames(900 frames) -> deterministic',
+      'mux_aac_audio(A1) -> output.mp4'
+    ],
+    removed: '- render_host: remote',
+    added: '+ render_host: local_hyperframes'
+  }
+];
+
+const HERO_WAVEFORM = [
+  32, 62, 84, 68, 46, 20, 12, 58, 90, 96, 74, 60, 80, 92, 68, 38,
+  14, 64, 88, 94, 72, 58, 84, 70, 48, 22, 68, 90, 82, 74, 54, 42,
+  66, 76, 48, 36, 70, 82, 56, 44, 58, 66, 48, 72
+];
+
 function formatDemoTimecode(percent: number): string {
-  const totalFrames = Math.round((percent / 100) * 30 * 140); // up to 00:02:20:00
-  const frames = totalFrames % 30;
-  const totalSec = Math.floor(totalFrames / 30);
+  const totalFrames = Math.round((percent / 100) * 60 * 14);
+  const frames = totalFrames % 60;
+  const totalSec = Math.floor(totalFrames / 60);
   const secs = totalSec % 60;
   const mins = Math.floor(totalSec / 60);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `00:${pad(mins)}:${pad(secs)}:${pad(frames)}`;
+}
+
+function CopyCommand({ cmd }: { cmd: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="inline-flex max-w-full items-center gap-3 rounded-xl border border-[#342E28] bg-[#1E1A16] px-4 py-2.5 font-mono text-xs text-[#FAF7F2]">
+      <Terminal className="h-3.5 w-3.5 shrink-0 text-[#D95D39]" />
+      <code className="truncate">{cmd}</code>
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard.writeText(cmd);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+        className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#342E28] bg-[#28231E] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
+        title="Copy command"
+      >
+        {copied ? <Check className="h-3 w-3 text-[#68B8A4]" /> : <Copy className="h-3 w-3" />}
+      </button>
+    </div>
+  );
 }
 
 export function LandingPage({
@@ -41,133 +109,266 @@ export function LandingPage({
   onNavigate: (page: PageRoute) => void;
   onOpenConnect: () => void;
 }) {
-  const [playheadPct, setPlayheadPct] = useState(60);
+  const [playheadPct, setPlayheadPct] = useState(28);
+  const [playing, setPlaying] = useState(true);
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = setInterval(() => {
+      setPlayheadPct((p) => (p >= 96 ? 4 : +(p + 0.45).toFixed(2)));
+    }, 55);
+    return () => clearInterval(id);
+  }, [playing]);
+
+  const sceneIdx = playheadPct < 36 ? 0 : playheadPct < 69 ? 1 : 2;
+  const activeDemo = DEMO_SCENES[sceneIdx]!;
 
   return (
     <SmoothScroll>
       <div className="min-h-screen w-full bg-[#FAF7F2] text-[#1F1C18]">
-        {/* Hero with Warm Porcelain Editorial Paper & Contrasting Dark Roast NLE Dock */}
+        {/* Editorial Hero */}
         <SpotlightSurface className="border-b border-[#DFD7C7]">
-          <section className="mx-auto flex min-h-[84vh] max-w-5xl flex-col items-center justify-center px-6 py-20 text-center">
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={QUINTIC_REVEAL}
-              className="mb-7 flex flex-wrap items-center justify-center gap-2.5"
-            >
-              <Badge tone="neutral" className="px-3 py-1 text-[11px] font-bold text-[#1F1C18]">
-                STUDIO 01
-              </Badge>
-              <Badge tone="accent" className="gap-2 px-3.5 py-1 text-[11px]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D95D39] animate-pulse" />
-                Local-First · Zero API Keys · Open Source
-              </Badge>
-            </motion.div>
-
-            <BlurIn
-              word="Direct Video Like Code."
-              className="mb-5 max-w-4xl text-5xl font-extrabold tracking-tight text-[#1F1C18] sm:text-7xl"
-            />
-
-            <p className="mb-9 max-w-2xl text-base font-normal leading-relaxed text-[#5F574C]">
-              framecraft binds your local coding agent account to a 60fps browser composition stage and local render engine. Inspect reasoning and scene HTML live, drop time-stamped notes, and export MP4, WebM, MOV, GIF, or PNG sequences on your own disk.
-            </p>
-
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <Button
-                variant="accent"
-                size="lg"
-                onClick={() => onNavigate('studio')}
-                className="gap-2 px-7 font-semibold"
+          <section className="mx-auto max-w-6xl px-6 pt-16 pb-20 sm:pt-24 sm:pb-24">
+            <div className="mx-auto max-w-3xl text-center">
+              <motion.p
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={QUINTIC_REVEAL}
+                className="font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#867C6E]"
               >
-                <span>Open Studio</span>
-                <ArrowRight className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={onOpenConnect}
-                className="gap-2"
+                Local-First HyperFrames Studio · Zero API Keys
+              </motion.p>
+
+              <BlurIn
+                word="Direct Video Like Code."
+                className="mt-4 text-5xl font-semibold tracking-tight text-[#1F1C18] sm:text-7xl"
+              />
+
+              <motion.p
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...QUINTIC_REVEAL, delay: 0.1 }}
+                className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#5F574C] sm:text-lg"
               >
-                <Plug className="h-4 w-4 text-[#D95D39]" />
-                <span>Connect Agent Account</span>
-              </Button>
+                Bind Claude Code, OpenAI Codex, OpenCode, Cursor, or Antigravity straight to a 60fps HyperFrames stage and multi-track Dark Roast timeline—rendered locally on your own disk.
+              </motion.p>
+
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...QUINTIC_REVEAL, delay: 0.16 }}
+                className="mt-8 flex flex-wrap items-center justify-center gap-3"
+              >
+                <Button
+                  variant="accent"
+                  size="lg"
+                  onClick={() => onNavigate('studio')}
+                  className="gap-2 px-7 font-semibold"
+                >
+                  <span>Open Studio</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  onClick={onOpenConnect}
+                  className="gap-2"
+                >
+                  <Plug className="h-4 w-4 text-[#D95D39]" />
+                  <span>Connect AI Agent</span>
+                </Button>
+              </motion.div>
             </div>
 
-            {/* Signature Editorial Paper + Dark Roast NLE Dock Showcase */}
+            {/* Live Interactive Dark Roast NLE Showcase (faithful to image-2.png) */}
             <motion.div
-              initial={{ opacity: 0, y: 18 }}
+              initial={{ opacity: 0, y: 22 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...QUINTIC_REVEAL, delay: 0.14 }}
-              className="mt-14 w-full max-w-4xl overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] text-left shadow-[0_14px_40px_rgba(31,28,24,0.08)]"
+              transition={{ ...QUINTIC_REVEAL, delay: 0.2 }}
+              className="mt-14 overflow-hidden rounded-2xl border border-[#342E28] bg-[#1A1714] text-[#F3EFE6] shadow-[0_28px_80px_rgba(31,28,24,0.22)]"
             >
-              {/* Editorial Paper Top Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5 sm:px-7">
-                <div>
-                  <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#1F1C18]">
-                    Deterministic 2D Stage.
-                  </h2>
-                  <p className="mt-0.5 text-sm text-[#5F574C]">
-                    Headless Claude Code &amp; Codex bridge · 60fps live canvas
-                  </p>
-                </div>
+              {/* Top Window Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2E2823] bg-[#221E1A] px-4 py-2.5 font-mono text-[11px]">
                 <div className="flex items-center gap-3">
-                  <span className="rounded-full border border-[#DFD7C7] bg-[#EAE3D5] px-3.5 py-1.5 font-mono text-xs font-medium text-[#5F574C]">
-                    842k / 1M
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#D95D39]/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#D99B4E]/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#3D7A6E]/80" />
+                  </div>
+                  <span className="text-[#8E8477]">short_film_cut.fcraft</span>
+                  <span className="hidden h-3 w-px bg-[#342E28] sm:inline-block" />
+                  <span className="hidden items-center gap-1.5 text-[#FAF7F2] sm:inline-flex">
+                    <span className="h-2 w-2 rounded-full bg-[#D95D39]" />
+                    Claude &amp; Codex (HyperFrames)
                   </span>
-                  <Button
-                    variant="accent"
-                    size="md"
-                    onClick={() => onNavigate('studio')}
-                    className="font-semibold"
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPlaying((p) => !p)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#2D2721] text-[#FAF7F2] hover:bg-[#3A332C] cursor-pointer"
+                    aria-label={playing ? 'Pause demo' : 'Play demo'}
                   >
-                    Launch Studio
-                  </Button>
+                    {playing ? (
+                      <Pause className="h-3 w-3 fill-current" />
+                    ) : (
+                      <Play className="h-3 w-3 fill-current" />
+                    )}
+                  </button>
+                  <span className="font-semibold text-[#FAF7F2]">
+                    {formatDemoTimecode(playheadPct)}
+                  </span>
+                  <span className="text-[#7E7468]">60fps</span>
                 </div>
               </div>
 
-              {/* Contrasting Dark Roast NLE Dock */}
-              <div
-                className="bg-nle-grid relative border-t border-[#3A332C] bg-[#211D19] px-5 py-4 text-[#F3EFE6] sm:px-6"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const pct = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
-                  setPlayheadPct(Math.round(pct));
-                }}
-              >
-                <div className="flex items-center gap-4">
-                  <span className="shrink-0 font-mono text-xs font-medium tracking-wider text-[#A69C8E]">
-                    {formatDemoTimecode(playheadPct)}
-                  </span>
+              {/* Split Stage + Agent Stream */}
+              <div className="grid grid-cols-1 divide-y divide-[#2E2823] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+                {/* Cinema Stage Preview */}
+                <div className="flex flex-col bg-[#161311] p-4 lg:col-span-8">
+                  <div className="mb-3 flex items-center justify-between font-mono text-[10px] text-[#7E7468]">
+                    <span>Comp 01 · 1920×1080 · HyperFrames</span>
+                    <span>60.0 fps locked</span>
+                  </div>
 
-                  {/* Clip Track */}
-                  <div className="relative flex h-11 flex-1 items-center overflow-hidden rounded-xl border border-[#3A332C] bg-[#2B2621] px-4 cursor-ew-resize">
-                    <span className="truncate font-mono text-xs font-medium text-[#F3EFE6]">
-                      title_01 <span className="text-[#D95D39]">·</span> spring(350, 30)
-                    </span>
-                    <span className="ml-auto hidden font-mono text-[10px] text-[#A69C8E] sm:inline">
-                      60 FPS · 1920×1080
-                    </span>
-
-                    {/* Burnt Persimmon Playhead */}
+                  <div className="relative flex h-56 items-center justify-center overflow-hidden rounded-xl border border-[#2C2722] bg-[#14110E] sm:h-64">
                     <div
-                      className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#D95D39] shadow-[0_0_10px_rgba(217,93,57,0.75)] transition-all duration-150"
-                      style={{ left: `${playheadPct}%` }}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
                     >
-                      <div className="absolute -top-0.5 -left-[4px] h-2 w-2.5 rounded-b-sm bg-[#D95D39]" />
+                      {Array.from({ length: 9 }).map((_, i) => (
+                        <div key={i} className="border border-[#FAF7F2]/[0.025]" />
+                      ))}
+                    </div>
+
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 600 200"
+                      className="pointer-events-none absolute h-[75%] w-[86%] opacity-35"
+                      fill="none"
+                    >
+                      <path
+                        d="M 20 165 C 180 185, 290 20, 575 60"
+                        stroke="#867C6E"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 5"
+                      />
+                    </svg>
+
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activeDemo.id}
+                        initial={{ opacity: 0, scale: 0.94, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 1.03, y: -6 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="relative z-10 text-center"
+                      >
+                        <div className="mb-1.5 text-left font-mono text-[10px] text-[#D97757]">
+                          {activeDemo.id} · {activeDemo.spring}
+                        </div>
+                        <div className="relative border border-[#D95D39]/80 px-8 py-4 sm:px-12">
+                          <span className="absolute -top-1 -left-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
+                          <span className="absolute -top-1 -right-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
+                          <span className="absolute -bottom-1 -left-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
+                          <span className="absolute -bottom-1 -right-1 h-2 w-2 border border-[#D95D39] bg-[#FAF7F2]" />
+                          <span className="font-sans text-2xl font-bold tracking-[0.26em] text-[#FAF7F2] sm:text-4xl">
+                            {activeDemo.label}
+                          </span>
+                        </div>
+                      </motion.div>
+                    </AnimatePresence>
+                  </div>
+                </div>
+
+                {/* Live Agent Stream Preview */}
+                <div className="flex flex-col justify-between bg-[#1C1815] p-4 text-left lg:col-span-4">
+                  <div>
+                    <div className="mb-3 flex items-center justify-between border-b border-[#2A241F] pb-2 font-mono text-[10px] text-[#8E8477]">
+                      <span>Agent Stream</span>
+                      <span>hyperframes · mcp</span>
+                    </div>
+
+                    <div className="font-mono text-[10px] uppercase tracking-widest text-[#7E7468]">
+                      YOU
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[#FAF7F2]">
+                      Cut silences in Track 1, sync transitions to the beat, and give the title a crisp spring pop.
+                    </p>
+
+                    <div className="mt-4 space-y-1.5">
+                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#E07C5D]">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#D95D39]" />
+                        <span className="truncate">{activeDemo.diffTitle}</span>
+                      </div>
+                      <div className="border-l border-[#342E28] pl-3 font-mono text-[10px] leading-5 text-[#9B9184]">
+                        {activeDemo.diffLines.map((l) => (
+                          <div key={l}>{l}</div>
+                        ))}
+                        <div className="text-[#D97762]">{activeDemo.removed}</div>
+                        <div className="text-[#68B8A4]">{activeDemo.added}</div>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Keyframe Diamonds (Pine Teal + Burnt Persimmon) */}
-                  <div className="flex shrink-0 items-center gap-2.5 pr-1">
-                    <span
-                      title="Ease-in keyframe"
-                      className="inline-block h-2.5 w-2.5 rotate-45 rounded-[1px] bg-[#3D7A6E]"
-                    />
-                    <span
-                      title="Active spring keyframe"
-                      className="inline-block h-2.5 w-2.5 rotate-45 rounded-[1px] bg-[#D95D39] shadow-[0_0_8px_rgba(217,93,57,0.55)]"
-                    />
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('studio')}
+                    className="mt-4 flex items-center justify-between border-t border-[#2A241F] pt-3 font-mono text-[11px] text-[#A69C8E] hover:text-[#FAF7F2] transition-colors cursor-pointer"
+                  >
+                    <span>Open full HyperFrames editor...</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#D95D39]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Interactive Multi-Track Timeline Strip */}
+              <div
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
+                  setPlayheadPct(pct);
+                }}
+                className="relative cursor-ew-resize border-t border-[#2E2823] bg-[#181512] px-4 py-3"
+              >
+                <div
+                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[1.5px] bg-[#D95D39] shadow-[0_0_8px_rgba(217,93,57,0.75)]"
+                  style={{ left: `${playheadPct}%` }}
+                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">V1 · Scenes</span>
+                    <div className="grid flex-1 grid-cols-3 gap-1.5 font-mono text-[10px] text-[#DFD7C7]">
+                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">01_Velocity.hf</div>
+                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">02_Telemetry.hf</div>
+                      <div className="rounded border border-[#3A332C] bg-[#28231E] px-2.5 py-1">03_Export.hf</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">T1 · Titles</span>
+                    <div className="relative flex h-6 flex-1 items-center rounded border border-[#5A3122] bg-[#3B2118] px-2.5 font-mono text-[10px] text-[#F0D5C8]">
+                      <span>{activeDemo.id} · {activeDemo.spring}</span>
+                      {[44, 68, 88].map((pos) => (
+                        <span
+                          key={pos}
+                          style={{ left: `${pos}%` }}
+                          className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#D97757] bg-[#3B2118]"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-20 shrink-0 font-mono text-[10px] text-[#7E7468]">A1 · Audio</span>
+                    <div className="flex h-5 flex-1 items-center gap-[2px]">
+                      {HERO_WAVEFORM.map((h, i) => (
+                        <div
+                          key={i}
+                          className="flex-1 rounded-[1px] bg-[#5DA997]/80"
+                          style={{ height: `${Math.max(4, Math.round(h * 0.18))}px` }}
+                        />
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -175,127 +376,120 @@ export function LandingPage({
           </section>
         </SpotlightSurface>
 
-        {/* High-Density Asymmetric Bento Grid */}
+        {/* Editorial 3-Pillar Architecture Section (Hairline Magazine Grid — Zero Card Soup) */}
         <section className="mx-auto max-w-6xl px-6 py-24">
-          <div className="mb-12">
-            <p className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-              System Architecture
-            </p>
-            <h2 className="font-display text-3xl font-bold tracking-tight text-[#1F1C18] sm:text-5xl">
-              Engineered for Low Quota and Local Execution.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {/* Card 1: 2-col with dark-roast mini-terminal */}
-            <SurfaceCard onClick={onOpenConnect} className="flex flex-col justify-between p-7 md:col-span-2">
-              <div>
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-                    MCP Transport
-                  </span>
-                  <Badge tone="emerald" className="gap-1.5 font-mono text-[11px]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#3D7A6E] animate-pulse" />
-                    127.0.0.1:4321/mcp
-                  </Badge>
-                </div>
-                <h3 className="font-display text-2xl font-bold text-[#1F1C18]">
-                  Account-Native Agent Connect
-                </h3>
-                <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#5F574C]">
-                  Link Antigravity, Claude Code, Codex, OpenCode, Cursor, or Arena via your local CLI session. Pick models directly inside the studio without pasting API keys.
-                </p>
-              </div>
-              <div className="mt-6 rounded-xl border border-[#3A332C] bg-[#211D19] p-4 font-mono text-xs text-[#F3EFE6]">
-                <div className="flex items-center gap-2 text-[#A69C8E]">
-                  <Terminal className="h-3.5 w-3.5 text-[#D95D39]" /> local shell
-                </div>
-                <div className="mt-2 font-semibold text-[#FAF7F2]">
-                  <span className="text-[#D95D39]">$</span> npx @framecraft/cli start
-                </div>
-                <div className="mt-1 text-[#A69C8E]">
-                  <span className="text-[#3D7A6E]">$</span> npx @framecraft/cli install-skill --agent claude
-                </div>
-              </div>
-            </SurfaceCard>
-
-            {/* Card 2: 1-col with physical Kbd shortcuts */}
-            <SurfaceCard onClick={() => onNavigate('studio')} className="flex flex-col justify-between p-7 md:col-span-1">
-              <div>
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-                  Zero-Polling Notes
-                </span>
-                <h3 className="mt-3 font-display text-2xl font-bold text-[#1F1C18]">
-                  Live Note Piggybacking
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#5F574C]">
-                  Drop a time-stamped note while the agent works. Notes ride back automatically on the next tool response.
-                </p>
-              </div>
-              <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-[#DFD7C7] pt-4 text-xs text-[#5F574C]">
-                <span>Focus note:</span> <Kbd>C</Kbd>
-                <span className="ml-2">Play/Pause:</span> <Kbd>Space</Kbd>
-              </div>
-            </SurfaceCard>
-
-            {/* Card 3: 1-col Zero-compute preview */}
-            <SurfaceCard onClick={() => onNavigate('info')} className="flex flex-col justify-between p-7 md:col-span-1">
-              <div>
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-                  Render Pipeline
-                </span>
-                <h3 className="mt-3 font-display text-2xl font-bold text-[#1F1C18]">
-                  Zero-Compute 60fps Preview
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#5F574C]">
-                  Compositions run natively in a scaled browser iframe during editing. Headless capture and local rendering run only on Export.
-                </p>
-              </div>
-              <div className="mt-6 flex items-center justify-between border-t border-[#DFD7C7] pt-4 font-mono text-[11px] text-[#5F574C]">
-                <span className="font-semibold text-[#1F1C18]">MP4 · WEBM · MOV · GIF · PNG</span>
-                <Cpu className="h-3.5 w-3.5 text-[#D95D39]" />
-              </div>
-            </SurfaceCard>
-
-            {/* Card 4: 2-col Dual-UI stream */}
-            <SurfaceCard onClick={() => onNavigate('how-to-use')} className="flex flex-col justify-between p-7 md:col-span-2">
-              <div>
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-                  Dual-UI Observability
-                </span>
-                <h3 className="mt-3 font-display text-2xl font-bold text-[#1F1C18]">
-                  Live Thinking &amp; Scene Code Stream
-                </h3>
-                <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#5F574C]">
-                  Every batch scene write mirrors the agent&apos;s reasoning and HTML/CSS inside the studio feed while printing concurrently in the agent&apos;s own chat output.
-                </p>
-              </div>
-              <div className="mt-6 grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-3">
-                <div className="rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] px-3 py-2 text-[#1F1C18]">
-                  <span className="font-bold text-[#D95D39]">01</span> upsert_scenes
-                </div>
-                <div className="rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] px-3 py-2 text-[#1F1C18]">
-                  <span className="font-bold text-[#D95D39]">02</span> stream_activity
-                </div>
-                <div className="rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] px-3 py-2 text-[#1F1C18]">
-                  <span className="font-bold text-[#D95D39]">03</span> export_video
-                </div>
-              </div>
-            </SurfaceCard>
-          </div>
-        </section>
-
-        {/* Plain-Language Privacy Note */}
-        <section className="mx-auto max-w-6xl px-6 pb-24">
-          <SurfaceCard className="p-8">
-            <div className="mb-3 flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#D95D39]">
-              <ShieldCheck className="h-4 w-4" /> Plain-Language Privacy Note
+          <div className="flex flex-col justify-between gap-4 border-b border-[#DFD7C7] pb-8 md:flex-row md:items-end">
+            <div>
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
+                Architecture
+              </p>
+              <h2 className="mt-2 font-display text-3xl font-semibold text-[#1F1C18] sm:text-5xl">
+                One studio. Every local coding agent.
+              </h2>
             </div>
-            <p className="max-w-3xl text-sm leading-relaxed text-[#5F574C]">
-              framecraft has no accounts, no telemetry, no API keys, and no cloud uploads. Projects, uploaded clips, voiceovers, and exported videos remain on your local disk. Any model or TTS provider connected through your coding agent is governed by your agent&apos;s own terms.
+            <p className="max-w-md text-sm leading-relaxed text-[#5F574C]">
+              Built on T3 Code&apos;s multi-provider authentication engine and HyperFrames&apos; deterministic 2D render pipeline.
             </p>
-          </SurfaceCard>
+          </div>
+
+          <motion.div
+            variants={STAGGER_CONTAINER}
+            initial="hidden"
+            animate="visible"
+            className="grid grid-cols-1 divide-y divide-[#DFD7C7] md:grid-cols-3 md:divide-x md:divide-y-0"
+          >
+            <motion.div variants={STAGGER_ITEM} className="py-8 md:pr-8">
+              <div className="font-mono text-xs font-semibold text-[#D95D39]">01 / T3 CODE AUTH</div>
+              <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
+                Account-Native OAuth &amp; CLI Probing
+              </h3>
+              <p className="mt-3 text-sm leading-relaxed text-[#5F574C]">
+                Sign in with ChatGPT PKCE S256, Claude Code, OpenCode, Cursor, or Antigravity directly from Studio. Live CLI probes discover models and auto-wire your MCP config.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenConnect}
+                className="mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
+              >
+                <span>Open Provider Studio</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+
+            <motion.div variants={STAGGER_ITEM} className="py-8 md:px-8">
+              <div className="font-mono text-xs font-semibold text-[#D95D39]">02 / HYPERFRAMES ENGINE</div>
+              <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
+                60fps Stage, Local Deterministic Render
+              </h3>
+              <p className="mt-3 text-sm leading-relaxed text-[#5F574C]">
+                Every scene your agent authors is deterministic HyperFrames HTML/CSS/SVG. Preview live in the cinema stage at zero render cost, then export crisp MP4, WebM, MOV, GIF, or PNG.
+              </p>
+              <div className="mt-5 flex items-center gap-2 font-mono text-[11px] text-[#5F574C]">
+                <span>Play/Pause</span> <Kbd>Space</Kbd>
+                <span className="ml-2">Note</span> <Kbd>C</Kbd>
+              </div>
+            </motion.div>
+
+            <motion.div variants={STAGGER_ITEM} className="py-8 md:pl-8">
+              <div className="font-mono text-xs font-semibold text-[#D95D39]">03 / ZERO QUOTA WASTE</div>
+              <h3 className="mt-3 font-display text-2xl font-semibold text-[#1F1C18]">
+                Piggybacked Notes &amp; Batch Scene Diffs
+              </h3>
+              <p className="mt-3 text-sm leading-relaxed text-[#5F574C]">
+                Drop time-stamped feedback at any frame while your agent works. Notes ride back automatically on the next MCP tool response without burning extra polling turns.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('how-to-use')}
+                className="mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
+              >
+                <span>Read Quickstart</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+          </motion.div>
+
+          {/* Local Quickstart Command Strip */}
+          <div className="mt-10 flex flex-col items-start justify-between gap-5 rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-6 sm:flex-row sm:items-center sm:p-8">
+            <div>
+              <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#3D7A6E]">
+                <ShieldCheck className="h-4 w-4" /> 100% Local Disk · Zero Telemetry
+              </div>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#5F574C]">
+                Projects, source footage, voiceovers, OAuth credentials, and rendered exports never leave your machine.
+              </p>
+            </div>
+            <CopyCommand cmd="npx @framecraft/cli start" />
+          </div>
         </section>
+
+        {/* Clean Editorial Footer */}
+        <footer className="border-t border-[#DFD7C7] bg-[#F3EFE6]/60">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-7 text-xs text-[#5F574C]">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#D95D39] font-mono text-xs font-bold text-[#FAF7F2]">
+                F
+              </span>
+              <span className="font-display text-base font-bold text-[#1F1C18]">framecraft</span>
+              <span className="text-[#CEC3AE]">·</span>
+              <span className="font-mono text-[11px] text-[#867C6E]">HyperFrames + T3 Code Auth</span>
+            </div>
+            <div className="flex items-center gap-5 font-medium">
+              <button type="button" onClick={() => onNavigate('studio')} className="hover:text-[#1F1C18] cursor-pointer">
+                Studio
+              </button>
+              <button type="button" onClick={() => onNavigate('styles')} className="hover:text-[#1F1C18] cursor-pointer">
+                Styles
+              </button>
+              <button type="button" onClick={() => onNavigate('how-to-use')} className="hover:text-[#1F1C18] cursor-pointer">
+                How to Use
+              </button>
+              <button type="button" onClick={() => onNavigate('info')} className="hover:text-[#1F1C18] cursor-pointer">
+                Architecture
+              </button>
+            </div>
+          </div>
+        </footer>
       </div>
     </SmoothScroll>
   );
@@ -304,70 +498,72 @@ export function LandingPage({
 export function InfoPage({ onNavigate }: { onNavigate: (page: PageRoute) => void }) {
   const specs = [
     {
-      icon: Lock,
-      eyebrow: 'Security',
-      title: '100% Local & Zero Keys',
-      body: 'framecraft never asks for, reads, or stores LLM or TTS API keys. Your connected coding agent supplies all reasoning and optional voiceover.'
+      num: '01',
+      eyebrow: 'Security & Privacy',
+      title: 'Zero API Keys, Local Credentials Only',
+      body: 'framecraft never asks for LLM or TTS API keys. Your connected coding agent supplies reasoning and optional voiceover through its own local CLI or PKCE OAuth session.'
     },
     {
-      icon: Film,
-      eyebrow: 'Output',
-      title: 'Multi-Format Local Export',
-      body: 'Export 2D compositions up to 1080p in 16:9, 9:16, or 1:1 as MP4, WebM, MOV, GIF, or PNG image sequences via the local render engine.'
+      num: '02',
+      eyebrow: 'HyperFrames Engine',
+      title: 'Deterministic 60fps Stage & Export',
+      body: 'Every scene compiles into deterministic HyperFrames HTML/CSS/SVG. Preview natively in the cinema stage at zero render cost, then render 1080p MP4, WebM, MOV, GIF, or PNG locally.'
     },
     {
-      icon: Layers,
-      eyebrow: 'Workflows',
-      title: 'Create & Edit Modes',
-      body: 'Create mode accepts optional media uploads; Edit mode and Product Demos require source footage so your agent edits real clips.'
+      num: '03',
+      eyebrow: 'Create & Edit Modes',
+      title: 'Motion Graphics or Real Footage Editing',
+      body: 'Create mode starts from a blank HyperFrames stage or optional assets. Edit mode and Product Demos bind real source footage clips onto V1 so your agent cuts real media.'
     },
     {
-      icon: ShieldCheck,
-      eyebrow: 'Transparency',
-      title: 'Honest Voice & Error States',
-      body: 'Agents with TTS attach audio via add_voiceover. Otherwise framecraft renders crisp captions with a visible notice. Quota limits surface with reset info.'
+      num: '04',
+      eyebrow: 'Honest Diagnostics',
+      title: 'Transparent Voiceover & Quota States',
+      body: 'Agents with TTS attach voice tracks to A1 via add_voiceover. Otherwise framecraft generates clean timed captions with an explicit notice and surfaces any provider quota reset times.'
     }
   ];
 
   return (
     <SmoothScroll>
-      <div className="mx-auto max-w-5xl px-6 py-16">
-        <p className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-          Architecture &amp; Specification
-        </p>
-        <h1 className="font-display text-4xl font-bold tracking-tight text-[#1F1C18] sm:text-6xl">About framecraft</h1>
-        <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#5F574C]">
-          framecraft separates video engineering from AI reasoning: framecraft owns the local SQLite store, deterministic command bus, live 60fps preview, and local render engine — while your coding agent owns planning, copy, motion design, and voiceover.
-        </p>
+      <div className="mx-auto max-w-6xl px-6 py-16">
+        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
+          {/* Left Sticky Editorial Summary */}
+          <div className="lg:col-span-5 lg:sticky lg:top-24 lg:self-start">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
+              Architecture &amp; Specification
+            </p>
+            <h1 className="mt-3 font-display text-4xl font-semibold text-[#1F1C18] sm:text-5xl">
+              Video engineering separated from AI reasoning.
+            </h1>
+            <p className="mt-4 text-sm leading-relaxed text-[#5F574C]">
+              framecraft owns the local SQLite project store, deterministic command bus, live 60fps cinema stage, and HyperFrames render engine—while your coding agent owns planning, copy, motion curves, and edits.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Button variant="accent" onClick={() => onNavigate('how-to-use')} className="gap-2">
+                <span>Read Quickstart</span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+              <Button variant="outline" onClick={() => onNavigate('studio')}>
+                Open Studio
+              </Button>
+            </div>
+          </div>
 
-        <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {specs.map((s) => (
-            <SurfaceCard key={s.title} className="p-6">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">{s.eyebrow}</span>
-                <s.icon className="h-4 w-4 text-[#D95D39]" />
+          {/* Right Numbered Spec List */}
+          <div className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-7">
+            {specs.map((s) => (
+              <div key={s.num} className="py-7">
+                <div className="flex items-center gap-3 font-mono text-[11px] uppercase tracking-wider">
+                  <span className="font-bold text-[#D95D39]">{s.num}</span>
+                  <span className="text-[#867C6E]">{s.eyebrow}</span>
+                </div>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-[#1F1C18]">
+                  {s.title}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
               </div>
-              <h3 className="font-display text-xl font-bold text-[#1F1C18]">{s.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
-            </SurfaceCard>
-          ))}
-        </div>
-
-        <div className="mt-10 flex gap-3">
-          <Button
-            variant="accent"
-            onClick={() => onNavigate('how-to-use')}
-            className="gap-2"
-          >
-            <span>Read How to Use</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => onNavigate('studio')}
-          >
-            Open Studio
-          </Button>
+            ))}
+          </div>
         </div>
       </div>
     </SmoothScroll>
@@ -384,78 +580,72 @@ export function HowToUsePage({
   const steps = [
     {
       num: '01',
-      title: 'Start framecraft locally',
-      body: 'Boot the local server on 127.0.0.1 with zero cloud sign-up.',
+      title: 'Boot the local studio',
+      body: 'Start framecraft on 127.0.0.1 with local SQLite storage and the HyperFrames MCP bridge.',
       cmd: 'npx @framecraft/cli start'
     },
     {
       num: '02',
-      title: 'Connect your agent account & pick a model',
-      body: 'Open Connect Agent in the top bar, pick your installed agent CLI (Antigravity, Claude Code, Codex, OpenCode, Cursor, or Arena via tunnel), and choose your model.',
-      cmd: 'npx @framecraft/cli install-skill --agent antigravity'
+      title: 'Connect your AI agent with T3 Code Auth',
+      body: 'Open Connect Agent in the header, choose OpenAI Codex (ChatGPT PKCE OAuth), Claude Code, OpenCode, Cursor, Antigravity, or Arena, and click Wire HyperFrames MCP.',
+      cmd: 'npx @framecraft/cli install-skill --agent claude'
     },
     {
       num: '03',
-      title: 'Direct scenes and monitor live',
-      body: 'Your agent batches scene updates via upsert_scenes while mirroring reasoning and HTML/CSS in the Agent Stream panel.'
+      title: 'Direct HyperFrames scenes live',
+      body: 'Instruct your agent from the right-hand Agent Stream or your own terminal. Scene diffs and HTML/CSS stream live into the cinema stage and multi-track NLE timeline.'
     },
     {
       num: '04',
-      title: 'Drop time-stamped notes while working',
-      body: 'Press C anytime to send a note. Notes piggyback onto the agent’s next tool response automatically.'
+      title: 'Drop frame-accurate notes without polling',
+      body: 'Press C anytime while scrubbing the Dark Roast timeline. Time-stamped notes attach automatically to the agent’s next tool response.'
     },
     {
       num: '05',
-      title: 'Export locally',
-      body: 'Click Export to render MP4, WebM, MOV, GIF, or PNG sequences on your machine.'
+      title: 'Render deterministically with HyperFrames',
+      body: 'Click Export to render crisp 1080p MP4, WebM, MOV, GIF, or PNG sequences straight to your local disk.'
     }
   ];
 
   return (
     <SmoothScroll>
-      <div className="mx-auto max-w-4xl px-6 py-16">
-        <p className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">
-          Quickstart Guide
-        </p>
-        <h1 className="font-display text-4xl font-bold tracking-tight text-[#1F1C18] sm:text-6xl">How to Use framecraft</h1>
-        <p className="mt-4 text-base text-[#5F574C]">
-          Five steps from local boot to rendered 2D video — driven by your own coding agent.
-        </p>
+      <div className="mx-auto max-w-6xl px-6 py-16">
+        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
+          <div className="lg:col-span-4 lg:sticky lg:top-24 lg:self-start">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
+              Quickstart Guide
+            </p>
+            <h1 className="mt-3 font-display text-4xl font-semibold text-[#1F1C18] sm:text-5xl">
+              From local boot to 1080p export in five steps.
+            </h1>
+            <p className="mt-4 text-sm leading-relaxed text-[#5F574C]">
+              Everything runs locally through HyperFrames and your connected agent&apos;s own account.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Button variant="accent" onClick={onOpenConnect} className="gap-2">
+                <Plug className="h-4 w-4" />
+                <span>Connect Agent Now</span>
+              </Button>
+              <Button variant="outline" onClick={() => onNavigate('studio')}>
+                Open Studio
+              </Button>
+            </div>
+          </div>
 
-        <div className="mt-10 flex flex-col gap-4">
-          {steps.map((s) => (
-            <SurfaceCard key={s.num} className="p-6">
-              <div className="flex items-start gap-4">
-                <span className="font-mono text-sm font-bold text-[#D95D39]">{s.num}</span>
-                <div className="flex-1">
-                  <h3 className="font-display text-xl font-bold text-[#1F1C18]">{s.title}</h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
-                  {s.cmd && (
-                    <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#3A332C] bg-[#211D19] px-3.5 py-2 font-mono text-xs font-medium text-[#FAF7F2]">
-                      <Terminal className="h-3.5 w-3.5 text-[#D95D39]" /> {s.cmd}
-                    </div>
-                  )}
+          <div className="divide-y divide-[#DFD7C7] border-t border-[#DFD7C7] lg:col-span-8">
+            {steps.map((s) => (
+              <div key={s.num} className="flex flex-col gap-3 py-7 sm:flex-row sm:gap-6">
+                <span className="w-10 shrink-0 font-mono text-sm font-bold text-[#D95D39]">
+                  {s.num}
+                </span>
+                <div className="flex-1 space-y-2.5">
+                  <h3 className="font-display text-2xl font-semibold text-[#1F1C18]">{s.title}</h3>
+                  <p className="text-sm leading-relaxed text-[#5F574C]">{s.body}</p>
+                  {s.cmd && <CopyCommand cmd={s.cmd} />}
                 </div>
               </div>
-            </SurfaceCard>
-          ))}
-        </div>
-
-        <div className="mt-10 flex gap-3">
-          <Button
-            variant="accent"
-            onClick={onOpenConnect}
-            className="gap-2"
-          >
-            <Plug className="h-4 w-4" />
-            <span>Connect Agent Now</span>
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => onNavigate('studio')}
-          >
-            Go to Studio
-          </Button>
+            ))}
+          </div>
         </div>
       </div>
     </SmoothScroll>

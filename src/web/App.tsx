@@ -1,18 +1,20 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowRight,
   BookOpen,
   CheckCircle2,
+  Clapperboard,
   Download,
   Film,
   FolderOpen,
-  Home,
   Info,
   Palette,
   Plug,
   Plus,
+  Sparkles,
   X
 } from 'lucide-react';
 import type {
@@ -222,6 +224,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const createProjectWithStyle = async (styleId: string, styleName: string) => {
+    const res = await fetch('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `${styleName} Cut`,
+        mode: 'create',
+        aspectRatio: '16:9',
+        styleId
+      })
+    });
+    if (res.ok) {
+      const { project } = await res.json();
+      setActiveProject(project);
+      navigate('studio');
+    }
+  };
+
   const sendControl = async (action: 'pause' | 'resume' | 'take_over') => {
     const res = await fetch('/api/agent/control', {
       method: 'POST',
@@ -275,26 +295,34 @@ export const App: React.FC = () => {
           <nav className="hidden items-center gap-1 md:flex">
             {(
               [
-                ['studio', 'Studio', Home],
-                ['info', 'Info', Info],
+                ['studio', 'Studio', Clapperboard],
+                ['styles', 'Styles', Palette],
                 ['how-to-use', 'How to Use', BookOpen],
-                ['styles', 'Styles', Palette]
+                ['info', 'Architecture', Info]
               ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                onClick={() => navigate(id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                  route === id
-                    ? 'border border-[#DFD7C7] bg-[#F3EFE6] font-semibold text-[#1F1C18] shadow-xs'
-                    : 'text-[#5F574C] hover:bg-[#EAE3D5]/60 hover:text-[#1F1C18]'
-                )}
-              >
-                <Icon className={cn('h-3.5 w-3.5', route === id && 'text-[#D95D39]')} />
-                <span>{label}</span>
-              </button>
-            ))}
+            ).map(([id, label, Icon]) => {
+              const active = route === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => navigate(id)}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                    active ? 'font-semibold text-[#1F1C18]' : 'text-[#5F574C] hover:text-[#1F1C18]'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="nav-active-pill"
+                      transition={SPRING_TRANSITION}
+                      className="absolute inset-0 rounded-lg border border-[#DFD7C7] bg-[#F3EFE6] shadow-xs"
+                    />
+                  )}
+                  <Icon className={cn('relative z-10 h-3.5 w-3.5', active && 'text-[#D95D39]')} />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -358,113 +386,228 @@ export const App: React.FC = () => {
       )}
 
       {route === 'styles' && (
-        <main className="mx-auto w-full max-w-6xl px-6 py-12">
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">Motion Presets</p>
-          <h1 className="mt-2 font-display text-4xl font-bold tracking-tight text-[#1F1C18]">Curated 2D Style Library</h1>
-          <p className="mt-2 text-sm text-[#5F574C]">
-            Token-efficient motion presets so any connected model produces crisp 2D compositions.
-          </p>
-          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <main className="mx-auto w-full max-w-6xl px-6 py-14">
+          <div className="flex flex-col justify-between gap-4 border-b border-[#DFD7C7] pb-7 md:flex-row md:items-end">
+            <div>
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
+                HyperFrames Motion Presets
+              </p>
+              <h1 className="mt-2 font-display text-4xl font-semibold text-[#1F1C18] sm:text-5xl">
+                Curated 2D Style Library
+              </h1>
+            </div>
+            <p className="max-w-md text-sm leading-relaxed text-[#5F574C]">
+              Token-efficient design systems your connected agent applies directly inside HyperFrames compositions.
+            </p>
+          </div>
+
+          <div className="mt-9 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {styles.map((s) => (
-              <div
+              <motion.div
                 key={s.id}
-                className="relative overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 shadow-[0_1px_3px_rgba(31,28,24,0.04)]"
+                whileHover={{ y: -3 }}
+                transition={SPRING_TRANSITION}
+                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 shadow-[0_2px_8px_rgba(31,28,24,0.04)]"
               >
                 <TopEdgeHighlight />
-                <div
-                  className="mb-4 flex h-24 items-center rounded-xl border px-4 font-display text-lg font-bold"
-                  style={{ background: s.palette.bg, borderColor: s.palette.accent, color: s.palette.ink }}
-                >
-                  <span className="mr-2.5 h-2.5 w-2.5 rounded-full border border-[#DFD7C7]" style={{ background: s.palette.accent }} />
-                  {s.name}
+                <div>
+                  {/* Live Mini Composition Preview */}
+                  <div
+                    className="relative mb-4 flex h-36 flex-col justify-between overflow-hidden rounded-xl border p-4"
+                    style={{
+                      background: s.palette.bg,
+                      borderColor: `${s.palette.accent}55`,
+                      color: s.palette.ink
+                    }}
+                  >
+                    <div className="flex items-center justify-between font-mono text-[10px] opacity-75">
+                      <span>01 / HYPERFRAMES</span>
+                      <span>60 FPS</span>
+                    </div>
+                    <div>
+                      <div className="font-display text-2xl font-bold tracking-tight">
+                        {s.name}
+                      </div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <span
+                          className="h-2.5 w-6 rounded-full"
+                          style={{ background: s.palette.accent }}
+                        />
+                        <span
+                          className="h-2.5 w-2.5 rounded-full border border-current/25"
+                          style={{ background: s.palette.ink }}
+                        />
+                        <span
+                          className="h-2.5 w-2.5 rounded-full border border-current/25"
+                          style={{ background: s.palette.bg }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="font-mono text-[11px] font-semibold text-[#D95D39]">{s.id}</div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#5F574C]">{s.tagline}</p>
                 </div>
-                <div className="font-mono text-xs font-semibold text-[#D95D39]">{s.id}</div>
-                <p className="mt-1 text-xs leading-relaxed text-[#5F574C]">{s.tagline}</p>
-              </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-[#DFD7C7] pt-3">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#867C6E]">
+                    16:9 · 9:16 · 1:1
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void createProjectWithStyle(s.id, s.name)}
+                    className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#1F1C18] hover:text-[#D95D39] transition-colors cursor-pointer"
+                  >
+                    <span>Use in Studio</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                </div>
+              </motion.div>
             ))}
           </div>
         </main>
       )}
 
       {route === 'studio' && !activeProject && (
-        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10">
-          <div className="mb-6 flex items-center justify-between">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-12">
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#DFD7C7] pb-6">
             <div>
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#867C6E]">Studio Workspace</p>
-              <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-[#1F1C18]">Projects</h1>
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#867C6E]">
+                HyperFrames Studio Workspace
+              </p>
+              <h1 className="mt-1.5 font-display text-4xl font-semibold text-[#1F1C18]">
+                Compositions
+              </h1>
             </div>
-            <Badge tone="accent">100% local · Zero API keys</Badge>
+            <div className="flex items-center gap-2 font-mono text-[11px] text-[#5F574C]">
+              <span className="h-2 w-2 rounded-full bg-[#3D7A6E]" />
+              <span>100% Local SQLite · Zero API Keys</span>
+            </div>
           </div>
 
+          {/* Unslopped Bespoke Project Composer Bar */}
           <form
             onSubmit={createProject}
-            className="relative mb-8 flex flex-wrap items-center gap-3 overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 shadow-[0_1px_3px_rgba(31,28,24,0.04)]"
+            className="relative mt-7 flex flex-wrap items-center gap-3 overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-4 shadow-[0_2px_10px_rgba(31,28,24,0.04)]"
           >
             <TopEdgeHighlight />
             <input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="New video title (e.g. Product Launch Reel)"
-              className="min-w-[240px] flex-1 rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3.5 py-2 text-xs text-[#1F1C18] outline-none focus:border-[#D95D39] transition-colors"
+              placeholder="New composition title (e.g. Q4 Product Launch Cut)"
+              className="h-10 min-w-[240px] flex-1 rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3.5 text-sm text-[#1F1C18] placeholder-[#867C6E] outline-none focus:border-[#D95D39] transition-colors"
             />
-            <select
-              value={newMode}
-              onChange={(e) => setNewMode(e.target.value as 'create' | 'edit')}
-              className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3 py-2 text-xs text-[#1F1C18] outline-none"
+
+            {/* Segmented Mode Control */}
+            <div className="inline-flex h-10 items-center rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] p-1 text-xs">
+              {(['create', 'edit'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setNewMode(m)}
+                  className={cn(
+                    'h-full rounded-lg px-3 font-medium capitalize transition-colors cursor-pointer',
+                    newMode === m
+                      ? 'bg-[#FCFBF8] font-semibold text-[#1F1C18] shadow-xs'
+                      : 'text-[#5F574C] hover:text-[#1F1C18]'
+                  )}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
+            {/* Segmented Aspect Ratio Control */}
+            <div className="inline-flex h-10 items-center rounded-xl border border-[#DFD7C7] bg-[#EAE3D5] p-1 font-mono text-xs">
+              {(['16:9', '9:16', '1:1'] as AspectRatio[]).map((ar) => (
+                <button
+                  key={ar}
+                  type="button"
+                  onClick={() => setNewAspect(ar)}
+                  className={cn(
+                    'h-full rounded-lg px-2.5 transition-colors cursor-pointer',
+                    newAspect === ar
+                      ? 'bg-[#FCFBF8] font-semibold text-[#1F1C18] shadow-xs'
+                      : 'text-[#5F574C] hover:text-[#1F1C18]'
+                  )}
+                >
+                  {ar}
+                </button>
+              ))}
+            </div>
+
+            {/* Tactile Toggle for Product Demo */}
+            <button
+              type="button"
+              onClick={() => setNewDemo((v) => !v)}
+              className={cn(
+                'inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer',
+                newDemo
+                  ? 'border-[#D95D39] bg-[#D95D39]/12 text-[#1F1C18]'
+                  : 'border-[#DFD7C7] bg-[#FCFBF8] text-[#5F574C] hover:text-[#1F1C18]'
+              )}
             >
-              <option value="create">Create mode</option>
-              <option value="edit">Edit mode</option>
-            </select>
-            <select
-              value={newAspect}
-              onChange={(e) => setNewAspect(e.target.value as AspectRatio)}
-              className="rounded-xl border border-[#DFD7C7] bg-[#FCFBF8] px-3 py-2 text-xs text-[#1F1C18] outline-none"
-            >
-              <option value="16:9">16:9</option>
-              <option value="9:16">9:16</option>
-              <option value="1:1">1:1</option>
-            </select>
-            <label className="flex items-center gap-2 text-xs text-[#5F574C] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newDemo}
-                onChange={(e) => setNewDemo(e.target.checked)}
-                className="accent-[#D95D39]"
+              <span
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  newDemo ? 'bg-[#D95D39]' : 'bg-[#CEC3AE]'
+                )}
               />
-              <span>Product demo</span>
-            </label>
-            <Button type="submit" variant="accent" size="sm" className="gap-1.5 font-semibold">
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Project</span>
+              <span>Product Demo</span>
+            </button>
+
+            <Button type="submit" variant="accent" size="md" className="h-10 gap-1.5 px-5 font-semibold">
+              <Plus className="h-4 w-4" />
+              <span>New Composition</span>
             </Button>
           </form>
 
           {projects.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CEC3AE] bg-[#F3EFE6]/70 py-20 text-center text-[#5F574C]">
+            <div className="mt-8 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CEC3AE] bg-[#F3EFE6]/70 py-20 text-center text-[#5F574C]">
               <FolderOpen className="mb-3 h-8 w-8 text-[#867C6E]" />
-              <p className="font-display text-base font-bold text-[#1F1C18]">No compositions yet</p>
-              <p className="mt-1 text-xs text-[#5F574C]">Create a project above or connect your coding agent.</p>
+              <p className="font-display text-lg font-semibold text-[#1F1C18]">No compositions yet</p>
+              <p className="mt-1 text-xs text-[#5F574C]">Create a composition above or launch from a 2D style preset.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {projects.map((p) => (
                 <motion.button
                   key={p.id}
-                  whileHover={{ y: -2 }}
+                  whileHover={{ y: -3 }}
                   transition={SPRING_TRANSITION}
                   onClick={() => setActiveProject(p)}
-                  className="relative overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] p-5 text-left shadow-[0_1px_3px_rgba(31,28,24,0.04)] hover:border-[#D95D39]/70 cursor-pointer transition-colors"
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#DFD7C7] bg-[#F3EFE6] text-left shadow-[0_2px_8px_rgba(31,28,24,0.04)] hover:border-[#D95D39]/70 cursor-pointer transition-colors"
                 >
-                  <TopEdgeHighlight />
-                  <div className="flex items-center justify-between">
-                    <span className="font-display text-lg font-bold text-[#1F1C18]">{p.title}</span>
-                    <Badge tone="accent" className="font-mono text-[10px]">{p.aspectRatio}</Badge>
+                  {/* Dark Roast Mini Stage Thumbnail */}
+                  <div className="relative flex h-32 w-full flex-col justify-between border-b border-[#342E28] bg-[#1A1714] p-4 text-[#FAF7F2]">
+                    <div className="flex items-center justify-between font-mono text-[10px] text-[#8E8477]">
+                      <span>{p.mode.toUpperCase()} · HYPERFRAMES</span>
+                      <span className="rounded bg-[#2A241F] px-1.5 py-0.5 text-[#DFD7C7]">
+                        {p.aspectRatio}
+                      </span>
+                    </div>
+                    <div className="flex items-end justify-between">
+                      <span className="truncate pr-3 font-mono text-xs text-[#D97757]">
+                        {p.scenes.length} scene{p.scenes.length === 1 ? '' : 's'} · {p.fps}fps
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#68B8A4]">
+                        <Sparkles className="h-3 w-3" /> Open NLE
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-2.5 flex items-center gap-2 text-xs text-[#5F574C]">
-                    <Film className="h-3.5 w-3.5 text-[#D95D39]" />
-                    <span>
-                      {p.mode.toUpperCase()} · {p.scenes.length} scene(s) · {p.styleId}
-                    </span>
+
+                  {/* Editorial Paper Card Metadata */}
+                  <div className="flex items-center justify-between gap-2 p-4">
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-lg font-semibold text-[#1F1C18]">
+                        {p.title}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[#867C6E]">
+                        <Film className="h-3 w-3 text-[#D95D39]" />
+                        <span className="truncate">{p.styleId}</span>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#867C6E] transition-transform group-hover:translate-x-0.5 group-hover:text-[#D95D39]" />
                   </div>
                 </motion.button>
               ))}
@@ -499,15 +642,17 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals */}
-      {showConnect && (
-        <AgentConnectModal
-          cards={agentCards}
-          session={session}
-          mcpUrl={mcpUrl}
-          onUpdateCards={setAgentCards}
-          onClose={() => setShowConnect(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showConnect && (
+          <AgentConnectModal
+            cards={agentCards}
+            session={session}
+            mcpUrl={mcpUrl}
+            onUpdateCards={setAgentCards}
+            onClose={() => setShowConnect(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {showChecklist && (
         <div

@@ -1,10 +1,9 @@
-@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700,500,400&f[]=cabinet-grotesk@800,700&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: 'Cabinet Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Warm Porcelain & Espresso — Editorial Paper + Dark Roast NLE Dock */
@@ -46,32 +45,41 @@
     color: #1F1C18;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1, h2, h3, .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.035em;
-    line-height: 1.08;
+    font-variation-settings: "opsz" 72, "SOFT" 40;
+    letter-spacing: -0.028em;
+    line-height: 1.06;
   }
 
   ::selection {
-    background-color: rgba(217, 93, 57, 0.2);
+    background-color: rgba(217, 93, 57, 0.22);
     color: #1F1C18;
+  }
+
+  /* Subtle warm custom scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #CEC3AE transparent;
   }
 }
 
 .bg-dot-grid {
-  background-image: radial-gradient(rgba(31, 28, 24, 0.11) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image: radial-gradient(rgba(31, 28, 24, 0.085) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .bg-nle-grid {
   background-image: linear-gradient(
     to right,
-    rgba(243, 239, 230, 0.045) 1px,
+    rgba(243, 239, 230, 0.05) 1px,
     transparent 1px
   );
-  background-size: 48px 100%;
+  background-size: 64px 100%;
 }
 
 /* Custom Dark-Roast NLE Range Scrubber */
@@ -82,28 +90,34 @@ input[type="range"].nle-scrubber {
   border-radius: 9999px;
   background: #3A332C;
   outline: none;
+  cursor: pointer;
 }
 
 input[type="range"].nle-scrubber::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 16px;
+  width: 11px;
+  height: 18px;
   border-radius: 3px;
   background: #D95D39;
   border: 1.5px solid #FAF7F2;
-  cursor: pointer;
-  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.25);
+  cursor: ew-resize;
+  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.28);
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].nle-scrubber::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
 }
 
 input[type="range"].nle-scrubber::-moz-range-thumb {
-  width: 12px;
-  height: 16px;
+  width: 11px;
+  height: 18px;
   border-radius: 3px;
   background: #D95D39;
   border: 1.5px solid #FAF7F2;
-  cursor: pointer;
-  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.25);
+  cursor: ew-resize;
+  box-shadow: 0 0 0 2px rgba(217, 93, 57, 0.28);
 }
 
 /* Live Agent Cursor */

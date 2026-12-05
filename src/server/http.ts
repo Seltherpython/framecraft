@@ -236,6 +236,16 @@ export function createFramecraftServer(opts: {
           return;
         }
 
+        if (method === 'POST' && pathname === '/api/agents/mcp-wire') {
+          const body = JSON.parse((await readBody(req)).toString('utf8')) as {
+            agentId?: AgentProviderId;
+          };
+          if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
+          const result = await installer.authService.wireMcpOnly(body.agentId);
+          sendJson(res, 200, result);
+          return;
+        }
+
         if (method === 'POST' && pathname === '/api/agents/auth-input') {
           const body = JSON.parse((await readBody(req)).toString('utf8')) as { agentId?: string; input?: string };
           if (!body.agentId) return sendJson(res, 400, { error: 'agentId is required' });
@@ -403,6 +413,104 @@ export function createFramecraftServer(opts: {
           const html = compileCompositionHtml(project);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(html);
+          return;
+        }
+
+        // Seed 3 editorial starter scenes so users can inspect live 60fps playback immediately
+        const seedMatch = pathname.match(/^\/api\/projects\/([^/]+)\/seed-demo$/);
+        if (seedMatch && method === 'POST') {
+          const existing = db.getProject(seedMatch[1]);
+          if (!existing) return sendJson(res, 404, { error: 'Not found' });
+          const starterScenes = [
+            {
+              id: 'scene_01_title',
+              order: 0,
+              title: '01 · Opening Title',
+              kind: 'title' as const,
+              startMs: 0,
+              endMs: 4500,
+              css: '',
+              overlays: [],
+              notes: `${existing.title} — directed locally at 60fps.`,
+              html: `<div style="display:flex;flex-direction:column;justify-content:center;height:100%;padding:8%;background:#FAF7F2;color:#1F1C18;font-family:Georgia,serif;">
+                <div style="font-family:monospace;font-size:16px;letter-spacing:0.18em;text-transform:uppercase;color:#D95D39;margin-bottom:20px;">SCENE 01 / HYPERFRAMES STAGE</div>
+                <h1 style="font-size:74px;line-height:1.02;margin:0;letter-spacing:-0.03em;">${existing.title.replace(/</g, '&lt;')}</h1>
+                <p style="font-family:system-ui,sans-serif;font-size:24px;color:#5F574C;max-width:68%;margin-top:24px;line-height:1.45;">Local-first kinetic 2D composition driven by your connected coding agent.</p>
+                <div style="margin-top:36px;display:flex;gap:14px;font-family:monospace;font-size:15px;">
+                  <span style="background:#211D19;color:#FAF7F2;padding:8px 16px;border-radius:999px;">60 FPS STAGE</span>
+                  <span style="border:1px solid #DFD7C7;background:#F3EFE6;color:#1F1C18;padding:8px 16px;border-radius:999px;">${existing.aspectRatio} · ${existing.styleId}</span>
+                </div>
+              </div>`
+            },
+            {
+              id: 'scene_02_metrics',
+              order: 1,
+              title: '02 · Architecture Telemetry',
+              kind: 'chart' as const,
+              startMs: 4500,
+              endMs: 9500,
+              css: '',
+              overlays: [],
+              notes: 'Zero API keys, local MCP bridge, deterministic HyperFrames export.',
+              html: `<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;padding:8%;background:#211D19;color:#FAF7F2;font-family:system-ui,sans-serif;">
+                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3A332C;padding-bottom:20px;">
+                  <span style="font-family:monospace;font-size:15px;letter-spacing:0.16em;color:#A69C8E;">02 / HYPERFRAMES TELEMETRY</span>
+                  <span style="font-family:monospace;font-size:15px;color:#3D7A6E;">● 127.0.0.1:${config.port}/mcp</span>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin:auto 0;">
+                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
+                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">RENDER RATE</div>
+                    <div style="font-family:Georgia,serif;font-size:62px;color:#D95D39;margin-top:10px;">60fps</div>
+                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">Native HyperFrames stage</div>
+                  </div>
+                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
+                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">API KEYS</div>
+                    <div style="font-family:Georgia,serif;font-size:62px;color:#FAF7F2;margin-top:10px;">Zero</div>
+                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">T3 Code PKCE OAuth</div>
+                  </div>
+                  <div style="background:#2B2621;border:1px solid #3A332C;border-radius:20px;padding:30px;">
+                    <div style="font-family:monospace;font-size:14px;color:#A69C8E;">EXPORTS</div>
+                    <div style="font-family:Georgia,serif;font-size:62px;color:#8FD1C2;margin-top:10px;">5×</div>
+                    <div style="font-size:17px;color:#C8BFB2;margin-top:8px;">MP4 · WebM · MOV · GIF</div>
+                  </div>
+                </div>
+                <div style="font-family:monospace;font-size:14px;color:#A69C8E;">HYPERFRAMES ENGINE · DETERMINISTIC COMMAND BUS</div>
+              </div>`
+            },
+            {
+              id: 'scene_03_outro',
+              order: 2,
+              title: '03 · Kinetic Sign-Off',
+              kind: 'kinetic' as const,
+              startMs: 9500,
+              endMs: 14000,
+              css: '',
+              overlays: [],
+              notes: 'Edit any scene live or export locally via HyperFrames.',
+              html: `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;height:100%;padding:8%;background:#F3EFE6;color:#1F1C18;font-family:Georgia,serif;">
+                <div style="width:68px;height:68px;border-radius:18px;background:#D95D39;color:#FAF7F2;display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:32px;font-weight:700;margin-bottom:28px;">F</div>
+                <h2 style="font-size:68px;margin:0;letter-spacing:-0.03em;">Direct Video Like Code.</h2>
+                <p style="font-family:system-ui,sans-serif;font-size:24px;color:#5F574C;margin-top:20px;">framecraft · HyperFrames local motion studio</p>
+              </div>`
+            }
+          ];
+          const updated = bus.mutateProject({
+            projectId: existing.id,
+            actor: 'user',
+            action: 'upsert_scenes(hyperframes_starter)',
+            thought: 'Loaded 3-scene HyperFrames editorial starter composition.',
+            codeSnippet: 'upsert_scenes(3 scenes) -> 00:00:00:00 – 00:00:14:00\n+ engine: hyperframes (60fps)\n+ easing: spring(350, 30)',
+            mutate: (p) => {
+              const base = p ?? existing;
+              return {
+                ...base,
+                targetDurationMs: Math.max(base.targetDurationMs, 14000),
+                scenes: starterScenes,
+                updatedAt: new Date().toISOString()
+              };
+            }
+          });
+          sendJson(res, 200, { project: updated });
           return;
         }
 

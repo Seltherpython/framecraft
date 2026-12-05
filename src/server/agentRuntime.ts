@@ -149,11 +149,12 @@ export class HeadlessAgentRuntime {
         : '';
 
     const fullPrompt = [
-      `You are connected to framecraft (local MCP server at http://127.0.0.1:${this.port}/mcp).`,
-      `Active project: "${project.title}" (id: ${project.id}, mode: ${project.mode}, aspect: ${project.aspectRatio}, style: ${project.styleId}, scenes: ${project.scenes.length}).`,
+      `You are connected to framecraft (local HyperFrames MCP studio at http://127.0.0.1:${this.port}/mcp).`,
+      `Engine: HyperFrames (@hyperframes/core + @hyperframes/engine + @hyperframes/producer) — all scene authoring, motion presets, transitions, and exports must be HyperFrames-compatible deterministic HTML/CSS/SVG.`,
+      `Active project: "${project.title}" (id: ${project.id}, mode: ${project.mode}, aspect: ${project.aspectRatio}, style: ${project.styleId}, fps: ${project.fps}, scenes: ${project.scenes.length}).`,
       notesBlock,
       `User instruction: ${opts.prompt}`,
-      `Use the framecraft MCP tools (especially upsert_scenes with thought) to update the composition live, and print concise reasoning.`
+      `Use the framecraft MCP tools (especially upsert_scenes with thought and stream_activity for diffs) to update the HyperFrames composition live on the NLE timeline, and print concise reasoning.`
     ]
       .filter(Boolean)
       .join('\n');

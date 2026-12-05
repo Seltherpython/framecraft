@@ -190,17 +190,19 @@ export const MCP_TOOLS: McpToolDef[] = [
 
 export function generateSkillMarkdown(port: number): string {
   const toolLines = MCP_TOOLS.map((t) => `- \`${t.name}\`: ${t.description}`).join('\n');
-  return `# framecraft — Agent Skill
+  return `# framecraft — HyperFrames Agent Skill
 
-You are connected to **framecraft**, a local-first, zero-key 2D video studio running on \`http://127.0.0.1:${port}\`.
+You are connected to **framecraft**, a local-first, zero-key 2D video studio powered by **HyperFrames** (\`@hyperframes/core\`, \`@hyperframes/engine\`, \`@hyperframes/producer\`), running on \`http://127.0.0.1:${port}\`.
 
-## Rules for ultra-high quality + minimal quota
-1. **Batch edits:** Use \`upsert_scenes\` to write all scenes in a single call instead of many small calls.
-2. **Dual-UI visibility:** Always pass \`thought\` on mutation calls or call \`stream_activity\` so the user sees your reasoning and scene HTML/CSS live in the browser UI while you also print concise updates in your own chat output.
-3. **Check \`pendingNotes\`:** Every tool response automatically includes any new user notes from the browser UI. Honor them immediately without polling.
-4. **Zero-compute preview:** The browser previews your HTML/CSS/SVG scenes live at 60fps. Only call \`export_video\` when the user is ready to render the final file.
-5. **Voiceover:** If you have TTS, pass audio via \`add_voiceover\`. If not, tell the user plainly and build crisp captions—never fake audio.
-6. **Quota/provider errors:** If your model hits a quota limit, call \`report_error\` with the reset info so the UI shows it honestly.
+## HyperFrames Composition Architecture (Mandatory)
+Every video edit, title, motion graphic, transition, caption, and export in framecraft runs on **HyperFrames**:
+1. **HyperFrames-native scenes:** Author every scene's HTML/CSS/SVG for deterministic HyperFrames playback (\`data-start\`, \`data-duration\`, explicit frame-driven easing such as \`spring(350, 30)\`, zero non-deterministic \`Math.random()\` or wall-clock \`Date.now()\` animations).
+2. **Batch edits:** Use \`upsert_scenes\` to write all HyperFrames scenes in a single MCP call (saving quota while updating the 60fps browser stage and multi-track NLE timeline live).
+3. **Dual-UI visibility:** Always pass \`thought\` on mutation calls or call \`stream_activity\` so the user sees your reasoning, scene diffs, and HyperFrames HTML/CSS live in the Agent Stream while you print concise updates in your chat output.
+4. **Check \`pendingNotes\`:** Every tool response automatically includes any new time-stamped user notes from the NLE timeline. Honor them immediately without polling.
+5. **Zero-compute 60fps preview → HyperFrames render:** The Studio renders your HyperFrames composition live at 60fps in the cinema stage. Call \`export_video\` to render deterministic MP4, WebM, MOV, GIF, or PNG sequences through HyperFrames locally.
+6. **Voiceover & Audio:** Attach real audio via \`add_voiceover\` when your agent supports TTS; otherwise generate clean captions and state plainly that TTS is unavailable.
+7. **Quota/provider errors:** If your model hits a quota limit, call \`report_error\` with reset info so the UI surfaces it honestly.
 
 ## Available MCP Tools
 ${toolLines}

@@ -1175,6 +1175,23 @@ if (url) {
     return this.listAgentCards();
   }
 
+  async wireMcpOnly(agentId: AgentProviderId): Promise<{
+    ok: boolean;
+    configPath?: string;
+    detail: string;
+    cards: AgentCardState[];
+  }> {
+    this.installSkillFn(agentId);
+    const wire = wireAgentMcpConfig(agentId, this.port);
+    await this.probeOne(agentId);
+    return {
+      ok: wire.configured,
+      configPath: wire.configPath,
+      detail: wire.detail,
+      cards: this.listAgentCards()
+    };
+  }
+
   /** Backwards-compatible wrapper for legacy `/api/agents/auth-input`. */
   sendAuthInput(agentId: string, input: string): boolean {
     const flow = this.activeFlows.get(agentId as AgentProviderId);
